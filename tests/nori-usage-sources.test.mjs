@@ -1141,6 +1141,7 @@ for (const reverse of [true, false]) {
     old.rows[0].rid = old.checkpointKeys[0][0];
     delete old.checkpointKeys;
     delete old.endpoints; // Pre-upgrade exports did not carry physical transitions.
+    delete old.origins;
     const path = join(fixture(t), 'previous.json');
     writeFileSync(path, JSON.stringify(old), { mode: 0o600 });
     config.imports.push({ ...config.imports[0], path, id: old.sourceId });
@@ -4729,4 +4730,2133 @@ for (const files of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
       });
     }
   }
+}
+
+function priorStep(service, timestamp, input, output, start) {
+  const key = start
+    ? ['codex-checkpoint', 'owned-thread', createHash('sha256').update(JSON.stringify([
+      'turn-1', timestamp, start, [start[0] + input, start[1] + output],
+    ])).digest('hex')]
+    : ['codex', 'owned-thread', 'turn-1', timestamp, { ...legacyShape, input_tokens: input, output_tokens: output }];
+  const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+  service.reported.set(rid, { rid, t: timestamp, in: input, out: output, provider: 'pilot-openai', model: 'gpt-5.4-mini',
+    cache_read: 0, cache_write: 0, reasoning: 0, status: 200, priced: true, cost: 0.42, source: 'reported' });
+  return rid;
+}
+
+for (const mode of ['direct', 'daily', 'wide', 'combined']) {
+  async function read(t, roots, day = bounds) {
+    const period = mode === 'wide' || mode === 'combined'
+      ? { start: calendarDayBounds({ date: '2026-11-03' }).start, end: bounds.end } : day;
+    if (mode === 'combined') return journalReader(t, await readRoots(t, roots, false), true)(period);
+    return readRoots(t, roots, mode !== 'direct', period);
+  }
+  for (const zero of [false, true]) for (const before of [false, true]) for (const reverse of [false, true]) {
+    const window = 25 * 3600000;
+    for (const copy of ['none', 'first', 'last']) for (const split of [false, true]) for (const gap of [1, window, window + 1]) {
+      test('ACP overnight skew preserves a physical reset, ' + [mode, zero, before, reverse, copy, split, gap], async t => {
+        const previous = calendarDayBounds({ date: gap === 1 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(bounds.start) + ms).toISOString();
+        const end = cumulative(snapshot(22, 2, 0), at(before ? -gap : 0));
+        const reset = cumulative(snapshot(11, 1, 0), at(before ? 0 : -gap));
+        const events = [end, ...(zero ? [cumulative(snapshot(0, 0, 0), reset.timestamp)] : []), reset, end];
+        const roots = split ? [checkpointFixture(t, events.slice(0, -1)), checkpointFixture(t, [reset, end])]
+          : [checkpointFixture(t, events)];
+        if (copy !== 'none') roots.push(checkpointFixture(t, [end]));
+        if (copy === 'first') roots.reverse();
+        const service = nativeService(), days = [previous, bounds];
+        if (reverse) days.reverse();
+        for (const retry of [false, true]) {
+          for (const day of days) {
+            const config = await read(t, roots, day);
+            const result = await refreshNoriUsage({ config, bounds: day, now, fetchImpl: service.fetchImpl });
+            assert.equal(result.refresh[retry ? 'skipped' : 'accepted'], (day === previous) === before ? 2 : 1);
+          }
+          assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 48);
+          days.reverse();
+          roots.reverse();
+        }
+      });
+    }
+  }
+
+  for (const field of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+    for (const zero of [false, true]) for (const layout of ['local', 'split', 'reverse']) {
+      const clocks = [[false, 0], [false, -1], [false, 1], [false, -2], [false, 2], [true, -1], [true, 1]];
+      for (const variant of ['fresh', 'retry', 'complete', 'distinct', 'single']) for (const [late, skew] of clocks) {
+        if (!late && variant === 'single') continue;
+        const name = late ? 'ACP copied repeat after a reset, ' : 'ACP subset ownership across a reset, ';
+        test(name + [mode, field, zero, layout, variant, skew], async t => {
+          const amount = field === 'reasoning_output_tokens' ? 1 : 5;
+          const reasoning = !skew || field === 'reasoning_output_tokens' ? undefined : 0;
+          const total = snapshot(11, 1, reasoning);
+          const at = i => new Date(Date.parse(time) + i).toISOString();
+          const distinct = variant === 'distinct';
+          const last = cumulative({ ...total, [field]: amount }, at(late ? skew : distinct && !skew ? 1 : 0));
+          const events = [cumulative(total, at(distinct && skew ? 3 : 0)), cumulative(snapshot(22, 2, reasoning)),
+            ...(zero ? [cumulative(snapshot(0, 0, 0))] : []),
+            ...(!late && skew ? [cumulative(total, at(skew))] : []),
+            ...(Math.abs(skew) === 1 ? [cumulative(total)] : []), last];
+          const root = checkpointFixture(t, events), service = nativeService();
+          const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+          const check = () => {
+            const rows = [...service.reported.values()];
+            assert.equal(rows.length, 3);
+            const sum = key => rows.reduce((n, row) => n + row[key], 0);
+            assert.deepEqual(['in', 'cache_read', 'cache_write', 'out', 'reasoning'].map(sum),
+              field === 'reasoning_output_tokens' ? [33, 0, 0, 3, 1]
+                : field === 'cached_input_tokens' ? [28, 5, 0, 3, 0] : [28, 0, 5, 3, 0]);
+          };
+          if (variant === 'retry') {
+            assert.equal((await refresh([root])).refresh.accepted, 3);
+            check();
+            service.requests.length = 0;
+          }
+          const roots = [root], copy = variant === 'complete' ? events
+            : late && variant !== 'single' ? events.slice(-2) : [last];
+          if (layout === 'local') codexJournal(root.codexRoots[0].root, 'tail.jsonl', { events: copy });
+          else roots.push(checkpointFixture(t, copy));
+          if (layout === 'reverse') roots.reverse();
+          if (variant === 'fresh' || variant === 'retry') {
+            await assert.rejects(refresh(roots), /Incomplete owned/);
+            assert.ok(service.requests.every(r => r.method !== 'POST'));
+            if (variant === 'retry') check();
+            else assert.equal(service.reported.size, 0);
+          } else {
+            assert.equal((await refresh(roots)).refresh.accepted, 3);
+            assert.equal((await refresh(roots.reverse())).refresh.skipped, 3);
+            check();
+          }
+        });
+      }
+    }
+  }
+
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const field of ['cached_input_tokens', 'cache_write_input_tokens', 'reasoning_output_tokens']) {
+      for (const zero of [false, true]) for (const variant of ['fresh', 'retry', 'same']) {
+        test('ACP competing repeat owners cannot borrow a subset, ' + [mode, order, field, zero, variant], async t => {
+          const reasoning = field === 'reasoning_output_tokens' ? undefined : 0;
+          const half = snapshot(11, 1, reasoning), total = snapshot(22, 2, reasoning);
+          const at = new Date(Date.parse(time) + 1).toISOString();
+          const amount = variant === 'same' ? 0 : field === 'reasoning_output_tokens' ? 1 : 5;
+          if (variant === 'same') half[field] = 0;
+          const last = cumulative({ ...half, [field]: amount }, at);
+          const roots = {
+            a: checkpointFixture(t, [cumulative(half), cumulative(total),
+              ...(zero ? [cumulative(snapshot(0, 0, 0))] : []), cumulative(half), last]),
+            b: checkpointFixture(t, [cumulative(half), variant === 'same' ? last : cumulative(half, at)]),
+            c: checkpointFixture(t, [last]),
+          };
+          const service = nativeService();
+          const refresh = async files => refreshNoriUsage({ config: await read(t, files), bounds, now, fetchImpl: service.fetchImpl });
+          if (variant === 'retry') {
+            assert.equal((await refresh([roots.a])).refresh.accepted, 3);
+            service.requests.length = 0;
+          }
+          const files = [...order].map(key => roots[key]);
+          if (variant === 'same') {
+            assert.equal((await refresh(files)).refresh.accepted, 3);
+            assert.equal((await refresh(files.reverse())).refresh.skipped, 3);
+          } else {
+            await assert.rejects(refresh(files), /Incomplete owned/);
+            await assert.rejects(refresh(files.reverse()), /Incomplete owned/);
+            assert.ok(service.requests.every(r => r.method !== 'POST'));
+            assert.equal(service.reported.size, variant === 'retry' ? 3 : 0);
+          }
+        });
+      }
+    }
+  }
+
+  for (const reverse of [false, true]) for (const gap of [0, 1000]) {
+    test('suffix copy preserves both equal increments, ' + [mode, reverse, gap], async t => {
+      const first = cumulative(snapshot(11, 1, 0));
+      const last = cumulative(snapshot(22, 2, 0), new Date(Date.parse(time) + gap).toISOString());
+      const roots = [checkpointFixture(t, [first, last]), checkpointFixture(t, [last])];
+      if (reverse) roots.reverse();
+      const service = nativeService();
+      for (const retry of [false, true]) {
+        const config = await read(t, roots);
+        const receipt = await collectMagpieUsage({ date: bounds.date, sourcesConfig: config, now, fetchImpl: service.fetchImpl });
+        assert.equal(receipt.totals.totalTokens, 24);
+        const result = await refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal(result.refresh[retry ? 'skipped' : 'accepted'], 2);
+        assert.equal(service.reported.size, 2);
+        roots.reverse();
+      }
+    });
+  }
+
+  for (const local of [true, false]) for (const modern of [true, false]) {
+    test('suffix copy with a leading zero, ' + [mode, local, modern], async t => {
+      const later = new Date(Date.parse(time) + 1000).toISOString();
+      const usage = snapshot(11, 1, 0), last = cumulative(snapshot(22, 2, 0), later);
+      const calls = modern ? [record('first', usage), { ...record('second', usage), timestamp: later }] : [];
+      const roots = [checkpointFixture(t, [...calls, cumulative(usage), last])];
+      const events = [cumulative(snapshot(0, 0, 0)), last];
+      if (local) codexJournal(roots[0].codexRoots[0].root, 'tail.jsonl', { events });
+      else roots.push(checkpointFixture(t, events));
+      const config = await read(t, roots);
+      const service = nativeService();
+      const result = await refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal(result.refresh.accepted, 2);
+      assert.equal(result.rows.reduce((n, r) => n + r.in + r.out, 0), 24);
+    });
+  }
+
+  for (const local of [false, true]) for (const modern of [false, true]) {
+    for (const repeat of [false, true]) for (const variant of ['match', 'model', 'provider']) {
+      test('suffix endpoint retains dimensions and zero increments, ' + [mode, local, modern, repeat, variant], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const calls = modern ? [record('first', usage), { ...record('second', usage), timestamp: at(1) }] : [];
+        const events = [...calls, cumulative(usage), cumulative(total, at(1))];
+        if (repeat) events.push(cumulative(total, at(2)));
+        const roots = [checkpointFixture(t, events)];
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, 2);
+        service.requests.length = 0;
+        if (!local) roots.push(checkpointFixture(t, []));
+        const root = roots.at(-1).codexRoots[0].root;
+        const file = local ? 'tail.jsonl' : 'checkpoints.jsonl';
+        codexJournal(root, file, { events: [events.at(-1)], model: variant === 'model' ? 'other-model' : 'gpt-5.4-mini' });
+        if (variant === 'provider') {
+          const path = join(root, 'sessions/2026/11/05', file);
+          writeFileSync(path, readFileSync(path, 'utf8').replace('pilot-openai', 'another-provider'));
+        }
+        if (variant === 'match') {
+          const result = await refresh();
+          assert.deepEqual([result.refresh.accepted, result.refresh.skipped], [0, 2]);
+          assert.equal(result.rows.reduce((n, r) => n + r.in + r.out, 0), 24);
+        } else {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        }
+        assert.equal(service.reported.size, 2);
+      });
+    }
+  }
+
+  for (const layout of ['local', 'split', 'reverse']) for (const mixed of [false, true]) {
+    for (const variant of ['match', 'model', 'reasoning', 'cached', 'writes', 'multiple']) {
+      test('a cross-turn repeat checks the charged increment, ' + [mode, layout, mixed, variant], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const usage = snapshot(11, 1, 0);
+        const total = { ...snapshot(22, 2, 0), cached_input_tokens: 0, cache_write_input_tokens: 0 };
+        const events = mixed ? [record('first', usage), { ...record('second', usage), timestamp: at(1) }] : [];
+        events.push(cumulative(usage), cumulative(total, at(1)));
+        if (variant === 'multiple') events.push(cumulative(total, at(2)));
+        const last = cumulative(total, at(3));
+        last.payload.turn_id = 'turn-2';
+        last.payload.model = 'gpt-5.4-mini';
+        events.push(last);
+        const copy = structuredClone(last);
+        const counters = copy.payload.info.total_token_usage;
+        if (variant === 'model') copy.payload.model = 'other-model';
+        if (variant === 'reasoning' || variant === 'multiple') counters.reasoning_output_tokens = 1;
+        if (variant === 'cached') counters.cached_input_tokens = 1;
+        if (variant === 'writes') counters.cache_write_input_tokens = 1;
+        const roots = [checkpointFixture(t, events)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'tail.jsonl', { events: [copy] });
+        else roots.push(checkpointFixture(t, [copy]));
+        if (layout === 'reverse') roots.reverse();
+        // A rejected protected file is indivisible. With direct access
+        // the independent thread must still appear in the receipt.
+        const independent = mode === 'direct' && variant !== 'match';
+        if (independent) codexJournal(roots[0].codexRoots[0].root, 'other.jsonl', {
+          thread: 'unrelated', events: [record('other', snapshot(5, 1, 0))],
+        });
+        const service = nativeService(), config = await read(t, roots);
+        const refresh = () => refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+        if (variant === 'match') {
+          assert.equal((await refresh()).refresh.accepted, 2);
+          assert.equal((await refresh()).refresh.skipped, 2);
+        } else {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          const receipt = await collectNoriUsageSources({ config, bounds, readNativePrices: false });
+          assert.equal(receipt.coverage.complete, false);
+          if (independent) assert.ok(receipt.rows.some(row => row.in === 5));
+          assert.ok(receipt.rows.filter(row => row.in === 11).length < 2);
+          assert.ok(receipt.rows.every(row => row.in !== 22));
+        }
+      });
+    }
+  }
+
+  for (const modern of [false, true]) for (const first of ['long', 'suffix', 'legacy']) {
+    test('suffix starting at a repeat preserves the following step, ' + [mode, modern, first], async t => {
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const repeated = cumulative(total, at(2)), last = cumulative(snapshot(33, 3, 0), at(3));
+      const calls = modern ? [0, 1, 3].map(i => ({ ...record('response-' + i, usage), timestamp: at(i) })) : [];
+      const long = checkpointFixture(t, [...calls, cumulative(usage), cumulative(total, at(1)), repeated, last]);
+      const tail = checkpointFixture(t, [repeated]);
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      if (first === 'long') {
+        assert.equal((await refresh([long])).refresh.accepted, 3);
+        // The modern journal already has three distinct call IDs. Only
+        // the cumulative-only case also copies the following transition.
+        if (!modern) codexJournal(tail.codexRoots[0].root, 'checkpoints.jsonl', { events: [repeated, last] });
+        const result = await refresh([tail, long]);
+        assert.equal(result.refresh.skipped, 3);
+        assert.equal(service.reported.size, 3);
+      } else {
+        if (first === 'legacy') priorStep(service, at(2), 22, 2);
+        else assert.equal((await refresh([tail])).refresh.accepted, 1);
+        service.requests.length = 0;
+        await assert.rejects(refresh([long]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      }
+    });
+  }
+
+  for (const kind of ['thread', 'reset', 'suffix', 'conflict', 'complement']) {
+    test('suffix copy checks endpoint evidence, ' + [kind, mode], async t => {
+      const later = new Date(Date.parse(time) + 1000).toISOString();
+      const a = cumulative(snapshot(11, 1, 1));
+      const b = cumulative(snapshot(22, 2, kind === 'complement' ? undefined : 1), later);
+      const full = checkpointFixture(t, [a, b]);
+      const other = checkpointFixture(t, [cumulative(snapshot(22, 2, kind === 'conflict' ? 0 : 2), later)]);
+      if (kind === 'thread') codexJournal(other.codexRoots[0].root, 'checkpoints.jsonl', { thread: 'independent', events: [b] });
+      if (kind === 'reset') codexJournal(other.codexRoots[0].root, 'checkpoints.jsonl', { events: [
+        cumulative(snapshot(33, 3, 1)), cumulative(snapshot(0, 0, 0)), b,
+      ] });
+      if (kind === 'suffix') codexJournal(other.codexRoots[0].root, 'checkpoints.jsonl', { events: [b] });
+      const config = await read(t, [full, other]);
+      const { fetchImpl, requests } = nativeService();
+      const refresh = () => refreshNoriUsage({ config, bounds, now, fetchImpl });
+      if (kind === 'conflict') {
+        await assert.rejects(refresh(), /Incomplete owned/);
+        assert.ok(requests.every(r => r.method !== 'POST'));
+      } else {
+        const { rows } = await refresh();
+        assert.equal(rows.reduce((sum, row) => sum + row.in + row.out, 0), { thread: 48, reset: 84, suffix: 24, complement: 24 }[kind]);
+        if (kind === 'complement') assert.equal(rows.reduce((sum, row) => sum + row.reasoning, 0), 2);
+      }
+    });
+  }
+
+  for (const initial of ['full', 'suffix', 'transition', 'legacy', 'legacy-total']) {
+    test('suffix copy cannot charge a different amount after restart, ' + [mode, initial], async t => {
+      const later = new Date(Date.parse(time) + 1000).toISOString();
+      const first = cumulative(snapshot(11, 1, 0)), last = cumulative(snapshot(22, 2, 0), later);
+      const full = checkpointFixture(t, [first, last]), tail = checkpointFixture(t, [last]);
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      if (initial === 'full' || initial === 'suffix') await refresh([initial === 'full' ? full : tail]);
+      else if (initial === 'legacy-total') priorStep(service, later, 22, 2);
+      else priorStep(service, later, 11, 1, initial === 'transition' ? [11, 1] : undefined);
+      service.requests.length = 0;
+      if (initial === 'transition' || initial === 'legacy') {
+        const result = await refresh([tail, full]);
+        assert.equal(result.refresh.skipped, 1);
+        assert.equal(result.refresh.accepted, 1);
+        assert.equal(service.reported.size, 2);
+      } else {
+        await assert.rejects(refresh(initial === 'full' ? [tail] : [full]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      }
+    });
+  }
+
+  for (const reverse of [false, true]) for (const zero of [false, true]) {
+    for (const repeat of [false, true]) for (const first of ['both', 'long', 'reset']) {
+      test('confirmed reset owns its endpoint across restarts, ' + [mode, reverse, zero, repeat, first], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const n = repeat ? 1 : 2;
+        const last = cumulative(snapshot(n * 11, n, 0), at(1));
+        const long = checkpointFixture(t, [cumulative(snapshot(11, 1, 0)), last]);
+        const reset = checkpointFixture(t, [cumulative(snapshot((n + 1) * 11, n + 1, 0), at(-2)),
+          ...(zero ? [cumulative(snapshot(0, 0, 0), at(-1))] : []), last]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        const count = first === 'long' ? n : first === 'reset' ? 2 : 0;
+        if (count) assert.equal((await refresh([first === 'long' ? long : reset])).refresh.accepted, count);
+        const roots = reverse ? [reset, long] : [long, reset];
+        const result = await refresh(roots);
+        assert.deepEqual([result.refresh.accepted, result.refresh.skipped], [2 + n - count, count]);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 2 + n);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), repeat ? 48 : 84);
+      });
+    }
+  }
+
+  for (const modern of [false, true]) for (const repeat of [false, true]) for (const copy of [true, false]) {
+    test('a lone tail cannot recharge a disappeared journal, ' + [mode, modern, repeat, copy], async t => {
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const events = [cumulative(usage), cumulative(total, at(1))];
+      if (repeat) events.push(cumulative(total, at(2)));
+      const calls = modern ? [record('first', usage), { ...record('second', usage), timestamp: at(1) }] : [];
+      const long = checkpointFixture(t, [...calls, ...events]), tail = checkpointFixture(t, [events.at(-1)]);
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(copy ? [long, tail] : [long])).refresh.accepted, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh([tail]), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 2);
+      assert.equal((await refresh([long])).refresh.skipped, 2);
+    });
+  }
+
+  for (const mixed of [true, false]) for (const legacy of [true, false]) {
+    test('preserve exact ledger ID when checkpoint evidence changes, ' + [mode, mixed, legacy], async t => {
+      const service = nativeService(), usage = snapshot(11, 1, 0);
+      const call = record('original', usage);
+      const config = await read(t, [checkpointFixture(t, mixed ? [call, cumulative(usage)] : [cumulative(usage)])]);
+      const canonical = (await collectNoriUsageSources({ config, bounds, now, readNativePrices: false })).rows[0];
+      if (legacy) service.reported.set(canonical.rid, { ...canonical, priced: true, cost: 0.42, source: 'reported' });
+      const refresh = config => refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(config)).refresh[legacy ? 'skipped' : 'accepted'], 1);
+      const [wire] = service.reported.keys();
+      if (legacy || mixed) assert.equal(wire, canonical.rid);
+      else {
+        assert.match(wire, /^nori-usage:g1\.[A-Za-z0-9_-]{59}$/);
+        const data = Buffer.from(wire.split('.')[1], 'base64url');
+        assert.equal('nori-usage:' + data.toString('hex', 0, 32), canonical.rid);
+      }
+      const retry = await refresh(await read(t, [checkpointFixture(t, mixed ? [call] : [cumulative(usage)])]));
+      assert.equal(retry.refresh.skipped, 1);
+      assert.equal(retry.rows[0].rid, canonical.rid);
+      assert.equal(service.reported.size, 1);
+      const independent = checkpointFixture(t, []);
+      codexJournal(independent.codexRoots[0].root, 'checkpoints.jsonl', { thread: 'separate', events: [cumulative(usage)] });
+      assert.equal((await refresh(await read(t, [independent]))).refresh.accepted, 1);
+      assert.equal(service.reported.size, 2);
+    });
+  }
+
+  for (const reverse of [false, true]) for (const modern of [false, true]) {
+    for (const changeTurn of [false, true]) for (const prefix of [false, true]) {
+      test('rotation preserves repeated endpoints across turns, ' + [mode, reverse, modern, changeTurn, prefix], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const calls = modern ? [record('first', usage), { ...record('second', usage), timestamp: at(1) }] : [];
+        const events = [...calls, cumulative(usage), cumulative(total, at(1))];
+        const last = cumulative(total, at(2));
+        if (changeTurn) last.payload.turn_id = 'turn-2';
+        const long = checkpointFixture(t, [...events, last]), short = checkpointFixture(t, [last]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh([long])).refresh.accepted, 2);
+        const roots = prefix ? [checkpointFixture(t, events), short] : [short];
+        if (reverse) roots.reverse();
+        service.requests.length = 0;
+        await assert.rejects(refresh(roots), /Conflicting native reported|Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal(service.reported.size, 2);
+        assert.equal((await refresh([long])).refresh.skipped, 2);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) {
+    test('concurrent mixed and call-only refresh share one request ID, ' + [mode, reverse], async t => {
+      const usage = snapshot(11, 1, 0), call = record('shared', usage);
+      const only = await read(t, [checkpointFixture(t, [call])]);
+      const mixed = await read(t, [checkpointFixture(t, [call, cumulative(usage)])]);
+      const service = nativeService();
+      const gate = Promise.withResolvers();
+      let readers = 0;
+      const fetchImpl = async (url, options) => {
+        const response = await service.fetchImpl(url, options);
+        if (new URL(url).searchParams.get('via') === 'reported' && ++readers <= 2) {
+          if (readers === 2) gate.resolve();
+          await gate.promise;
+        }
+        return response;
+      };
+      const refresh = config => refreshNoriUsage({ config, bounds, now, fetchImpl });
+      const results = await Promise.all((reverse ? [only, mixed] : [mixed, only]).map(refresh));
+      assert.deepEqual(results.map(r => r.refresh.accepted).sort(), [0, 1]);
+      assert.equal(service.reported.size, 1);
+      assert.equal((await refresh(only)).refresh.skipped, 1);
+      assert.equal((await refresh(mixed)).refresh.skipped, 1);
+    });
+  }
+
+  for (const changeTurn of [false, true]) for (const reverse of [false, true]) {
+    test('a gap between a prefix and a lone repeat cannot create fresh usage, ' + [mode, changeTurn, reverse], async t => {
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const total = snapshot(22, 2, 0);
+      const prefix = checkpointFixture(t, [cumulative(snapshot(11, 1, 0)), cumulative(total, at(1))]);
+      const repeat = cumulative(total, at(2));
+      if (changeTurn) repeat.payload.turn_id = 'turn-2';
+      const tail = checkpointFixture(t, [repeat]);
+      const service = nativeService();
+      const config = await read(t, reverse ? [tail, prefix] : [prefix, tail]);
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+      assert.equal(service.reported.size, 0);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    });
+  }
+
+  for (const reverse of [false, true]) {
+    test('a mixed prefix cannot replace the terminal guard, ' + [mode, reverse], async t => {
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const first = cumulative(usage), last = cumulative(total, at(1)), repeat = cumulative(total, at(2));
+      const events = [record('first', usage), { ...record('second', usage), timestamp: at(1) }, first, last, repeat];
+      const long = checkpointFixture(t, events);
+      codexJournal(long.codexRoots[0].root, reverse ? 'a.jsonl' : 'z.jsonl', { events: [first] });
+      const service = nativeService();
+      const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(long)).refresh.accepted, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh(checkpointFixture(t, [repeat])), /Conflicting native reported/);
+      assert.equal(service.reported.size, 2);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    });
+  }
+
+  for (const reverse of [false, true]) for (const repeat of [false, true]) {
+    for (const skew of [-1, 0, 1, 3600000]) {
+      test('rotated mixed endpoint uses the checkpoint clock, ' + [mode, reverse, repeat, skew], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+        const events = [cumulative(usage), record('first', usage), second(cumulative(total, at(1000)))];
+        if (repeat) events.push(second(cumulative(total, at(2000))));
+        const last = events.at(-1);
+        events.push(second({ ...record('second', usage), timestamp: at((repeat ? 2000 : 1000) + skew) }));
+        const long = checkpointFixture(t, events), tail = checkpointFixture(t, [last]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        const first = await refresh(reverse ? [tail, long] : [long, tail]);
+        assert.equal(first.refresh.accepted, 2);
+        assert.equal(first.rows.reduce((sum, row) => sum + row.in + row.out, 0), 24);
+        assert.ok(first.rows.some(row => row.t === events.at(-1).timestamp));
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.equal(service.reported.size, 2);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh([long])).refresh.skipped, 2);
+      });
+    }
+  }
+
+  test('an earlier independent step can precede a mixed reset despite the response clock, ' + mode, async t => {
+    const at = ms => new Date(Date.parse(time) + ms).toISOString();
+    const usage = snapshot(11, 1, 0);
+    const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+    const reset = checkpointFixture(t, [
+      cumulative(snapshot(22, 2, 0), at(-3000)), cumulative(snapshot(0, 0, 0), at(-2000)),
+      second({ ...record('independent', usage), timestamp: at(-1) }), second(cumulative(usage, at(1))),
+    ]);
+    const earlier = checkpointFixture(t, [cumulative(usage, at(-2001))]);
+    const afterZero = checkpointFixture(t, [cumulative(usage)]);
+    const service = nativeService();
+    const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+    assert.equal((await refresh(reset)).refresh.accepted, 2);
+    // An observation inside the reset sequence cannot prove independence
+    // merely by preceding the first charged increment by one millisecond.
+    await assert.rejects(refresh(afterZero), /Conflicting native reported/);
+    assert.equal((await refresh(earlier)).refresh.accepted, 1);
+    assert.equal((await refresh(reset)).refresh.skipped, 2);
+    assert.equal(service.reported.size, 3);
+  });
+
+  for (const reverse of [false, true]) for (const skew of [0, 1]) {
+    for (const count of [3, 5]) for (const layout of ['tail', 'both', 'prefix']) {
+      test('appended mixed calls carry the new terminal after rotation, ' + [mode, reverse, skew, count, layout], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const events = Array.from({ length: count }, (_, i) => [
+          cumulative(snapshot((i + 1) * 11, i + 1, 0), at(i * 1000)),
+          { ...record('call-' + i, snapshot(11, 1, 0)), timestamp: at(i * 1000 + skew) },
+        ]);
+        const prefix = checkpointFixture(t, events.slice(0, -1).flat());
+        const long = checkpointFixture(t, events.flat());
+        const tail = checkpointFixture(t, [events.at(-1)[0]]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh([prefix])).refresh.accepted, count - 1);
+        const original = [...service.reported.keys()];
+        const roots = [long];
+        if (layout !== 'prefix') roots.push(tail);
+        if (layout !== 'tail') roots.push(prefix);
+        if (reverse) roots.reverse();
+        const appended = await refresh(roots);
+        assert.equal(appended.refresh.accepted, 1);
+        assert.equal(appended.refresh.skipped, count - 1);
+        assert.ok(original.every(id => service.reported.has(id)));
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), count * 12);
+        assert.equal((await refresh([long])).refresh.skipped, count);
+      });
+    }
+  }
+
+  for (const gap of [-1, 0, 1]) for (const previous of ['mixed', 'call-only']) {
+    test('appended repeat follows the physical successor across clock skew, ' + [mode, gap, previous], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const calls = [1, 2, 3].map(i => ({ ...record('call-' + i, snapshot(11, 1, 0)), timestamp: at(i * 1000) }));
+      const steps = [cumulative(snapshot(11, 1, 0)), cumulative(snapshot(22, 2, 0), at(2000)),
+        cumulative(snapshot(33, 3, 0), at(2000 + gap)), cumulative(snapshot(33, 3, 0), at(4000))];
+      const prefix = checkpointFixture(t, [...calls.slice(0, 2), ...steps.slice(0, 2)]);
+      const long = checkpointFixture(t, [...calls, ...steps]);
+      const tail = checkpointFixture(t, steps.slice(-1));
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      const initial = previous === 'mixed' ? prefix : checkpointFixture(t, calls.slice(0, 2));
+      assert.equal((await refresh([initial])).refresh.accepted, 2);
+      const appended = await refresh([long, prefix, tail]);
+      assert.equal(appended.refresh.accepted, 1);
+      assert.equal(appended.refresh.skipped, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh([tail]), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 3);
+    });
+  }
+
+  for (const mixed of [false, true]) for (const reverse of [false, true]) {
+    for (const gap of [-1000, -1, 0, 1]) for (const extra of [false, true]) {
+      test('a repeated endpoint can predate the charged increment, ' + [mode, mixed, reverse, gap, extra], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const events = [1, 2, 3].map(i => [
+          cumulative(snapshot(i * 11, i, 0), at(i * 2000)),
+          ...(mixed ? [{ ...record('call-' + i, snapshot(11, 1, 0)), timestamp: at(i * 2000 + 1) }] : []),
+        ]);
+        const prefix = checkpointFixture(t, events.slice(0, 2).flat());
+        const repeat = cumulative(snapshot(33, 3, 0), at(6000 + gap));
+        const full = checkpointFixture(t, [...events.flat(), repeat,
+          ...(extra ? [cumulative(snapshot(33, 3, 0), at(7000))] : [])]);
+        const tail = checkpointFixture(t, [repeat]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh([prefix])).refresh.accepted, 2);
+        const appended = await refresh(reverse ? [tail, full] : [full, tail]);
+        assert.deepEqual([appended.refresh.accepted, appended.refresh.skipped], [1, 2]);
+        const ids = [...service.reported.keys()];
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh([full])).refresh.skipped, 3);
+        assert.deepEqual([...service.reported.keys()], ids);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 36);
+      });
+    }
+  }
+
+  for (const mixed of [false, true]) for (const otherTurn of [false, true]) {
+    test('earlier repeat keeps confirmed reset independent, ' + [mode, mixed, otherTurn], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const repeat = cumulative(total, at(1999));
+      if (otherTurn) repeat.payload.turn_id = 'other';
+      const events = [cumulative(usage), cumulative(total, at(2000)), repeat];
+      if (mixed) events.push(record('first', usage), { ...record('second', usage), timestamp: at(2001) });
+      const long = checkpointFixture(t, events), tail = checkpointFixture(t, [repeat]);
+      const reset = checkpointFixture(t, [cumulative(snapshot(33, 3, 0), at(3000)),
+        cumulative(snapshot(0, 0, 0), at(4000)), cumulative(total, at(5000))]);
+      const service = nativeService();
+      const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(long)).refresh.accepted, 2);
+      assert.equal((await refresh(reset)).refresh.accepted, 2);
+      assert.equal((await refresh(reset)).refresh.skipped, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh(tail), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 84);
+    });
+  }
+
+  for (const mixed of [false, true]) for (const observed of [false, true]) {
+    test('a backdated repeat first seen after the charge cannot reopen it, ' + [mode, mixed, observed], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const events = [cumulative(usage), cumulative(total, at(2000))];
+      if (mixed) events.push(record('first', usage), { ...record('second', usage), timestamp: at(2001) });
+      const repeat = cumulative(total, at(1999));
+      const service = nativeService();
+      const refresh = async records => refreshNoriUsage({
+        config: await read(t, [checkpointFixture(t, records)]), bounds, now, fetchImpl: service.fetchImpl,
+      });
+      assert.equal((await refresh(events)).refresh.accepted, 2);
+      if (observed) assert.equal((await refresh([...events, repeat])).refresh.skipped, 2);
+      service.requests.length = 0;
+      await assert.rejects(refresh([repeat]), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 2);
+    });
+  }
+
+  for (const mixed of [true, false]) for (const skew of [-1, 1]) {
+    test('a reset separates an older implicit total from a later sequence, ' + [mode, mixed, skew], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+      const reset = checkpointFixture(t, [cumulative(snapshot(33, 3, 0), at(1000)), cumulative(snapshot(0, 0, 0), at(2000)),
+        second(cumulative(usage, at(3000))), second(cumulative(total, at(4000))),
+        ...(mixed ? [second({ ...record('a', usage), timestamp: at(3000 + skew) }),
+          second({ ...record('b', usage), timestamp: at(4000 + skew) })] : [])]);
+      const older = checkpointFixture(t, [cumulative(total)]);
+      const service = nativeService();
+      const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh(reset)).refresh.accepted, 3);
+      assert.equal((await refresh(older)).refresh.accepted, 1);
+      assert.equal((await refresh(reset)).refresh.skipped, 3);
+      assert.equal(service.reported.size, 4);
+    });
+  }
+
+  for (const mixed of [false, true]) for (const reverse of [false, true]) {
+    test('a reset retains its earliest repeated observation, ' + [mode, mixed, reverse], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0);
+      const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+      const repeat = second(cumulative(usage, at(1999)));
+      const reset = checkpointFixture(t, [cumulative(snapshot(22, 2, 0)), cumulative(snapshot(0, 0, 0), at(1000)),
+        second(cumulative(usage, at(2000))), repeat,
+        ...(mixed ? [second({ ...record('new', usage), timestamp: at(2001) })] : [])]);
+      const tail = checkpointFixture(t, [repeat]);
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      const first = await refresh(reverse ? [tail, reset] : [reset, tail]);
+      assert.equal(first.refresh.accepted, 2);
+      const entry = [...service.reported.values()].find(row => row.in === 11);
+      assert.equal(entry.t, at(mixed ? 2001 : 2000));
+      assert.ok(entry.agent.endsWith(mixed ? '.-1001.r' : '.-1000.r'));
+      service.requests.length = 0;
+      await assert.rejects(refresh([tail]), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 2);
+    });
+  }
+
+  for (const mixed of [false, true]) for (const observed of [false, true]) {
+    for (const offset of [-1, 0, 1, 999]) for (const changeTurn of [false, true]) {
+      test('late repeat respects the explicit zero boundary, ' + [mode, mixed, observed, offset, changeTurn], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const usage = snapshot(11, 1, 0);
+        const turn = (event, id = 'turn-2') => ({ ...event, payload: { ...event.payload, turn_id: id, model: 'gpt-5.4-mini' } });
+        const events = [cumulative(snapshot(22, 2, 0)), cumulative(snapshot(0, 0, 0), at(1000)),
+          turn(cumulative(usage, at(2000)))];
+        if (mixed) events.push(turn({ ...record('new', usage), timestamp: at(2001) }));
+        const repeat = turn(cumulative(usage, at(1000 + offset)), changeTurn ? 'turn-3' : 'turn-2');
+        const service = nativeService();
+        const refresh = async records => refreshNoriUsage({
+          config: await read(t, [checkpointFixture(t, records)]), bounds, now, fetchImpl: service.fetchImpl,
+        });
+        assert.equal((await refresh(events)).refresh.accepted, 2);
+        if (observed && offset >= 0) assert.equal((await refresh([...events, repeat])).refresh.skipped, 2);
+        service.requests.length = 0;
+        if (offset < 0) {
+          assert.equal((await refresh([repeat])).refresh.accepted, 1);
+        } else {
+          await assert.rejects(refresh([repeat]), /Conflicting native reported/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        }
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), offset < 0 ? 48 : 36);
+      });
+    }
+  }
+
+  for (const mixed of [false, true]) for (const observed of [false, true]) {
+    test('a hidden overnight reset cannot prove the earlier repeat independent, ' + [mode, mixed, observed], async t => {
+      const earlier = calendarDayBounds({ date: '2026-11-04' });
+      const at = ms => new Date(Date.parse(bounds.start) + ms).toISOString();
+      const usage = snapshot(11, 1, 0);
+      const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+      const events = [cumulative(snapshot(22, 2, 0), at(-2000)), cumulative(snapshot(0, 0, 0), at(-1000)),
+        second(cumulative(usage, at(1)))];
+      if (mixed) events.push(second({ ...record('new', usage), timestamp: at(2) }));
+      const repeat = second(cumulative(usage, at(-1)));
+      const service = nativeService();
+      const refresh = async (records, day) => refreshNoriUsage({
+        config: await read(t, [checkpointFixture(t, records)], day), bounds: day, now, fetchImpl: service.fetchImpl,
+      });
+      assert.equal((await refresh(events, bounds)).refresh.accepted, 1);
+      if (observed) assert.equal((await refresh([...events, repeat], bounds)).refresh.skipped, 1);
+      service.requests.length = 0;
+      await assert.rejects(refresh([repeat], earlier), /Conflicting native reported/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 1);
+    });
+  }
+
+  for (const gap of [-1, 0, 1]) for (const reverse of [false, true]) {
+    for (const layout of ['alone', 'tail', 'prefix', 'local']) for (const repeat of [false, true]) {
+      test('mixed endpoint follows physical decreases, ' + [mode, gap, reverse, layout, repeat], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const before = snapshot(22, 2, 0), after = snapshot(11, 1, 0);
+        const initial = [{ ...record('before', before), timestamp: at(990) }, cumulative(before, at(1000))];
+        const events = [...initial, { ...record('after', after), timestamp: at(1001) }, cumulative(after, at(1000 + gap))];
+        if (repeat) events.push(cumulative(after, at(1002)));
+        const full = checkpointFixture(t, events), tail = checkpointFixture(t, [events.at(-1)]);
+        const roots = [full];
+        if (layout === 'local') codexJournal(full.codexRoots[0].root, reverse ? 'a.jsonl' : 'z.jsonl', { events: [events.at(-1)] });
+        if (layout === 'tail') roots.push(tail);
+        if (layout === 'prefix') roots.push(checkpointFixture(t, initial), tail);
+        if (reverse) roots.reverse();
+        const service = nativeService();
+        const refresh = async sources => refreshNoriUsage({ config: await read(t, sources), bounds, now, fetchImpl: service.fetchImpl });
+        const first = await refresh(roots);
+        assert.equal(first.refresh.accepted, 2);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 2);
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 36);
+      });
+    }
+  }
+
+  for (const kind of ['legacy', 'model', 'provider', 'reasoning', 'cached']) for (const reverse of [false, true]) {
+    test('mixed direct reset copy preserves conflicts, ' + [mode, kind, reverse], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const before = snapshot(22, 2, 0), after = { ...snapshot(11, 1, 0), cached_input_tokens: 0 };
+      const full = checkpointFixture(t, [record('before', before), cumulative(before, at(1000)),
+        { ...record('after', after), timestamp: at(1001) }, cumulative(after, at(999))]);
+      const tail = checkpointFixture(t, []);
+      const evidence = { ...after };
+      if (kind === 'reasoning') evidence.reasoning_output_tokens = 1;
+      if (kind === 'cached') evidence.cached_input_tokens = 1;
+      const root = tail.codexRoots[0].root;
+      codexJournal(root, 'checkpoints.jsonl', { events: [cumulative(evidence, at(999))],
+        model: kind === 'model' ? 'other-model' : 'gpt-5.4-mini' });
+      if (kind === 'provider') {
+        const path = join(root, 'sessions/2026/11/05/checkpoints.jsonl');
+        writeFileSync(path, readFileSync(path, 'utf8').replace('pilot-openai', 'another-provider'));
+      }
+      const config = await read(t, reverse ? [tail, full] : [full, tail]);
+      const service = nativeService();
+      if (kind === 'legacy') priorStep(service, at(999), 11, 1);
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }),
+        kind === 'legacy' ? /Conflicting native reported/ : /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    });
+  }
+
+  for (const zero of [false, true]) for (const changeTurn of [false, true]) {
+    for (const layout of ['alone', 'tail', 'prefix', 'both']) for (const first of ['fresh', 'prefix', 'legacy']) {
+      test('a reset sequence may reach the original total again, ' + [mode, zero, changeTurn, layout, first], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const total = snapshot(22, 2, 0);
+        const start = cumulative(total);
+        const decrease = cumulative(snapshot(11, 1, 0), at(2)), last = cumulative(total, at(3));
+        if (changeTurn) for (const event of [decrease, last]) {
+          event.payload.turn_id = 'turn-2';
+          event.payload.model = 'gpt-5.4-mini';
+        }
+        const events = [start, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), decrease, last];
+        const prefix = checkpointFixture(t, [start]), tail = checkpointFixture(t, [last]);
+        const roots = [checkpointFixture(t, events)];
+        if (layout === 'tail' || layout === 'both') roots.push(tail);
+        if (layout === 'prefix' || layout === 'both') roots.push(prefix);
+        const service = nativeService();
+        const refresh = async sources => refreshNoriUsage({ config: await read(t, sources), bounds, now, fetchImpl: service.fetchImpl });
+        if (first === 'prefix') assert.equal((await refresh([prefix])).refresh.accepted, 1);
+        if (first === 'legacy') priorStep(service, time, 22, 2);
+        const result = await refresh(roots);
+        assert.deepEqual([result.refresh.accepted, result.refresh.skipped], first === 'fresh' ? [3, 0] : [2, 1]);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 3);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 48);
+        service.requests.length = 0;
+        await assert.rejects(refresh([tail]), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      });
+    }
+    for (const reverse of [false, true]) for (const direct of [false, true]) {
+      test('a detached repeat has no proof of a reset, ' + [mode, zero, changeTurn, reverse, direct], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const total = snapshot(22, 2, 0);
+        const last = cumulative(total, at(4));
+        if (changeTurn) Object.assign(last.payload, { turn_id: 'turn-2', model: 'gpt-5.4-mini' });
+        const roots = [checkpointFixture(t, [cumulative(snapshot(33, 3, 0)),
+          ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []),
+          ...(direct ? [] : [cumulative(snapshot(11, 1, 0), at(2))]), cumulative(total, at(3))]), checkpointFixture(t, [last])];
+        const config = await read(t, reverse ? roots.reverse() : roots), service = nativeService();
+        await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const skew of [-1, 0, 1]) for (const kind of ['advance', 'repeat', 'extra']) {
+    const repeat = kind !== 'advance';
+    if (repeat && !skew) continue;
+    for (const layout of ['local', 'split', 'reverse']) for (const proof of ['none', 'tail', 'forward', 'backward', 'both']) {
+      test('opposite ACP joins across a reset require an unambiguous history, ' +
+        [mode, zero, skew, layout, proof, kind], async t => {
+        const start = cumulative(snapshot(33, 3, 0));
+        const shifted = new Date(Date.parse(time) + skew).toISOString();
+        const middle = cumulative(snapshot(22, 2, 0), repeat ? time : shifted);
+        const a = [start, ...(zero ? [cumulative(snapshot(0, 0, 0))] : []), cumulative(snapshot(11, 1, 0)), middle];
+        const b = [middle];
+        if (kind === 'extra') b.push(cumulative(snapshot(25, 3, 0)));
+        if (repeat) b.push(cumulative(snapshot(33, 3, 0), shifted));
+        b.push(start);
+        const roots = [checkpointFixture(t, a)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: b });
+        else roots.push(checkpointFixture(t, b));
+        if (proof === 'tail') roots.push(checkpointFixture(t, [start]));
+        if (proof === 'both') roots.push(checkpointFixture(t, [...a, ...b.slice(1)]), checkpointFixture(t, [...b, ...a.slice(1)]));
+        if (proof === 'forward' || proof === 'backward') {
+          const events = proof === 'forward' ? [...a, ...b.slice(1)] : [...b, ...a.slice(1)];
+          if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'complete.jsonl', { events });
+          else roots.push(checkpointFixture(t, events));
+        }
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (proof === 'none' || proof === 'tail' || proof === 'both') {
+          const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, readNativePrices: false });
+          assert.equal(receipt.coverage.complete, false);
+          assert.ok(receipt.rows.every(row => row.in !== 22 && row.in !== 33));
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        const amounts = kind === 'extra' ? [4, 8, 12, 12] : [12, 12, 12];
+        amounts.push(proof === 'forward' ? 36 : 24);
+        assert.equal((await refresh()).refresh.accepted, amounts.length);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, amounts.length);
+        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), amounts);
+      });
+    }
+  }
+
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const zero of [false, true]) for (const repeat of [false, true]) for (const proof of ['none', 'forward', 'backward']) {
+      test('three ACP fragments cannot decide the first charge across a reset, ' +
+        [mode, order, zero, repeat, proof], async t => {
+        const start = cumulative(snapshot(33, 3, 0)), reset = cumulative(snapshot(11, 1, 0));
+        const middle = cumulative(snapshot(22, 2, 0));
+        const a = [start, ...(zero ? [cumulative(snapshot(0, 0, 0))] : []), reset];
+        const b = [reset, middle], c = [middle];
+        if (repeat) c.push(cumulative(snapshot(33, 3, 0), new Date(Date.parse(time) - 1).toISOString()));
+        c.push(start);
+        const roots = [...order].map(key => checkpointFixture(t, { a, b, c }[key]));
+        if (proof === 'forward') roots.push(checkpointFixture(t, [...a, middle, ...c.slice(1)]));
+        if (proof === 'backward') roots.push(checkpointFixture(t, [...c, ...a.slice(1), middle]));
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (proof === 'none') {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, readNativePrices: false });
+          assert.equal(receipt.coverage.complete, false);
+          assert.ok(receipt.rows.every(row => row.in !== 22 && row.in !== 33));
+          return;
+        }
+        assert.equal((await refresh()).refresh.accepted, 4);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 4);
+        const amounts = [...service.reported.values()].map(row => row.in + row.out).sort((x, y) => x - y);
+        assert.deepEqual(amounts, [12, 12, 12, proof === 'forward' ? 36 : 24]);
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const reverse of [false, true]) for (const independent of [false, true]) {
+    for (const variant of ['alone', 'tail', 'copy', 'prefix', 'mixed', 'third', 'conflict', 'old', 'legacy', 'offset', 'anchored']) {
+      test('identical ACP increments after a same-clock reset, ' + [mode, zero, reverse, independent, variant], async t => {
+        const half = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const segment = [cumulative(half), cumulative(total)];
+        const reset = zero ? [cumulative(snapshot(0, 0, 0))] : [];
+        const events = [...segment, ...reset, ...segment];
+        if (variant === 'third') events.push(...reset, ...segment);
+        const count = variant === 'third' ? 6 : 4;
+        if (variant === 'mixed') events.unshift(...Array.from({ length: count }, (_, i) => record('actual-' + i, half)));
+        const roots = [checkpointFixture(t, events)];
+        if (variant === 'copy') roots.push(checkpointFixture(t, events));
+        const tail = checkpointFixture(t, [cumulative(snapshot(22, 2, variant === 'conflict' ? 1 : 0))]);
+        if (variant !== 'alone') roots.push(tail);
+        if (variant === 'offset' || variant === 'anchored') {
+          roots.push(checkpointFixture(t, [segment[1], ...reset, ...segment]));
+          if (variant === 'anchored') roots.push(checkpointFixture(t, [segment[1], ...reset, ...events]));
+        }
+        if (independent) codexJournal(roots[0].codexRoots[0].root, 'other.jsonl', {
+          thread: 'independent', events: [cumulative(snapshot(44, 4, 0)), cumulative(snapshot(33, 3, 0))],
+        });
+        if (reverse) roots.reverse();
+        const service = nativeService();
+        const refresh = async files => refreshNoriUsage({ config: await read(t, files), bounds, now, fetchImpl: service.fetchImpl });
+        if (variant === 'legacy' || variant === 'old') priorStep(service, time, 11, 1, variant === 'old' ? [0, 0] : undefined);
+        if (variant === 'conflict' || variant === 'legacy' || variant === 'offset') {
+          await assert.rejects(refresh(roots), variant === 'legacy' ? /Conflicting native/ : /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        const prior = variant === 'prefix' ? 2 : Number(variant === 'old');
+        if (prior === 2) assert.equal((await refresh([checkpointFixture(t, segment)])).refresh.accepted, prior);
+        const size = count + Number(variant === 'anchored') + (independent ? 2 : 0);
+        assert.equal((await refresh(roots)).refresh.accepted, size - prior);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, size);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), count * 12 + (variant === 'anchored' ? 24 : 0) + (independent ? 84 : 0));
+        service.requests.length = 0;
+        if (variant === 'anchored') {
+          assert.equal((await refresh([tail])).refresh.skipped, 1);
+          assert.equal(service.reported.size, size);
+        } else {
+          await assert.rejects(refresh([tail]), /Conflicting native reported/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        }
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) for (const split of [false, true]) for (const zero of [false, true]) {
+    for (const repeats of [2, 3, 5]) for (const variant of ['short', 'proven', 'copy']) {
+      test('overlapping ACP resets need a consistent initial charge, ' + [mode, reverse, split, zero, repeats, variant], async t => {
+        const half = cumulative(snapshot(11, 1, 0)), total = cumulative(snapshot(22, 2, 0));
+        const origin = cumulative(snapshot(0, 0, 0));
+        const events = [half, total, ...(zero ? [origin] : []), half];
+        for (let i = 1; i < repeats; i++) events.push(origin, half);
+        const base = checkpointFixture(t, events);
+        const roots = [base, checkpointFixture(t, [half])];
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        const charged = () => [...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0);
+        if (reverse) roots.reverse();
+        const size = 2 + repeats;
+        assert.equal((await refresh()).refresh.accepted, size);
+        assert.equal(charged(), 12 * size);
+        service.requests.length = 0;
+        const add = (file, events) => {
+          if (split) roots.push(checkpointFixture(t, events));
+          else codexJournal(base.codexRoots[0].root, file, { events });
+        };
+        add('short.jsonl', variant === 'copy' ? events : events.slice(1));
+        if (variant === 'proven') add('history.jsonl', [total, origin, ...events]);
+        if (reverse) roots.reverse();
+        if (variant === 'short') {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          roots.reverse();
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          assert.equal(charged(), 12 * size);
+          return;
+        }
+        const extra = Number(variant === 'proven');
+        assert.equal((await refresh()).refresh.accepted, extra);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, size + extra);
+        assert.equal(charged(), 12 * size + 24 * extra);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) for (const split of [false, true]) {
+    for (const [history, offset] of [[[1, 2, 0, 2], 1], [[1, 0, 1, 2, 1], 3], [[3, 1, 2, 1], 2], [[2, 1, 3, 1], 2]]) {
+      test('an ACP suffix cannot charge its first total across shifted resets, ' + [mode, reverse, split, history], async t => {
+        const events = history.map(n => cumulative(snapshot(n * 11, n, 0)));
+        const base = checkpointFixture(t, events), roots = [base, checkpointFixture(t, [events.at(-1)])];
+        if (split) roots.push(checkpointFixture(t, events.slice(offset)));
+        else codexJournal(base.codexRoots[0].root, 'short.jsonl', { events: events.slice(offset) });
+        if (reverse) roots.reverse();
+        const service = nativeService();
+        const config = await read(t, roots);
+        await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      });
+    }
+  }
+
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const skew of [-1, 0, 1]) for (const variant of ['short', 'copy', 'proven']) {
+      test('ACP reset ownership survives a different local cutoff, ' + [mode, order, skew, variant], async t => {
+        const half = cumulative(snapshot(11, 1, 0)), total = cumulative(snapshot(22, 2, 0));
+        const zero = cumulative(snapshot(0, 0, 0), new Date(Date.parse(time) + skew).toISOString());
+        const events = [half, total, zero, total];
+        const files = {
+          a: checkpointFixture(t, events),
+          b: checkpointFixture(t, variant === 'copy' ? events : events.slice(1)),
+          c: checkpointFixture(t, [total]),
+        };
+        const roots = [...order].map(key => files[key]);
+        const service = nativeService();
+        const refresh = async configs => refreshNoriUsage({ config: await read(t, configs), bounds, now, fetchImpl: service.fetchImpl });
+        const charged = () => [...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0);
+        assert.equal((await refresh([files.a, files.c])).refresh.accepted, 3);
+        assert.equal(charged(), 48);
+        service.requests.length = 0;
+        if (variant === 'short') {
+          await assert.rejects(refresh(roots), /Incomplete owned/);
+          await assert.rejects(refresh(roots.reverse()), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          assert.equal(charged(), 48);
+          return;
+        }
+        const extra = Number(variant === 'proven');
+        if (extra) roots.push(checkpointFixture(t, [...events, zero, total]));
+        assert.equal((await refresh(roots)).refresh.accepted, extra);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 3 + extra);
+        assert.equal(charged(), 48 + extra * 24);
+      });
+    }
+  }
+
+  for (const order of ['ab', 'ba', 'abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const skew of [-1, 1]) for (const kind of ['cycle', 'charged', 'only', 'valid']) {
+      test('ACP repeated observations cannot remove both starting charges, ' + [mode, order, skew, kind], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const total = snapshot(22, 2, 0);
+        const events = [cumulative(total), cumulative(total, at(skew)), cumulative(total, at(kind === 'valid' ? 2 : 0))];
+        if (kind !== 'only') events.push(cumulative(snapshot(33, 3, 0), at(3)));
+        const files = {
+          a: checkpointFixture(t, events),
+          b: checkpointFixture(t, events.slice(1)),
+          c: checkpointFixture(t, [events.at(-1)]),
+        };
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        const roots = [...order].map(key => files[key]);
+        const charged = () => [...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0);
+        if (kind === 'valid') {
+          assert.equal((await refresh(roots)).refresh.accepted, 2);
+          assert.equal((await refresh(roots.reverse())).refresh.skipped, 2);
+          assert.equal(charged(), 36);
+          return;
+        }
+        if (kind === 'charged') assert.equal((await refresh([files.a, files.c])).refresh.accepted, 2);
+        service.requests.length = 0;
+        await assert.rejects(refresh(roots), /Incomplete owned/);
+        await assert.rejects(refresh(roots.reverse()), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal(charged(), kind === 'charged' ? 36 : 0);
+        const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, now, readNativePrices: false });
+        assert.equal(receipt.coverage.complete, false);
+        assert.deepEqual(receipt.rows, []);
+      });
+    }
+  }
+
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const midnight of [false, true]) for (const cycle of [false, true]) {
+      test('ACP repeated totals across three files require an acyclic order, ' + [mode, order, midnight, cycle], async t => {
+        const start = midnight ? Date.parse(bounds.start) : Date.parse(time);
+        const point = ms => cumulative(snapshot(22, 2, 0), new Date(start + ms).toISOString());
+        const files = {
+          a: checkpointFixture(t, [point(0), point(midnight ? -1 : 1)]),
+          b: checkpointFixture(t, [point(midnight ? -1 : 1), point(2)]),
+          c: checkpointFixture(t, [point(2), point(cycle ? 0 : 3)]),
+        };
+        codexJournal(files.a.codexRoots[0].root, 'independent.jsonl', {
+          thread: 'independent', events: [cumulative(snapshot(44, 4, 0))],
+        });
+        const service = nativeService();
+        const config = await read(t, [...order].map(key => files[key]));
+        const refresh = refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+        if (cycle) {
+          await assert.rejects(refresh, /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          const receipt = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+          assert.deepEqual(receipt.rows.map(row => row.in), [44]);
+        } else {
+          assert.equal((await refresh).refresh.accepted, 2);
+          assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 72);
+        }
+      });
+    }
+  }
+
+  for (const order of ['ab', 'ba', 'abcd', 'abdc', 'acbd', 'acdb', 'adbc', 'adcb', 'bacd', 'badc', 'bcad', 'bcda', 'bdac', 'bdca',
+    'cabd', 'cadb', 'cbad', 'cbda', 'cdab', 'cdba', 'dabc', 'dacb', 'dbac', 'dbca', 'dcab', 'dcba']) {
+    for (const alternate of order.length === 2 ? [true] : [false, true]) for (const proof of ['none', 'lower', 'higher', 'both']) {
+      test('a circular ACP history needs a proven start, ' + [mode, order, alternate, proof], async t => {
+        const [one, two, three, four] = [1, 2, 3, 4].map(n => cumulative(snapshot(11 * n, n, 0)));
+        const lower = alternate ? [three, two, four, one, three] : [two, four, three, one, two];
+        const higher = alternate ? [four, one, three, two, four] : [four, three, one, two, four];
+        const files = order.length === 2 ? { a: lower.slice(0, 3), b: lower.slice(2) }
+          : { a: lower.slice(0, 2), b: lower.slice(1, 3), c: lower.slice(2, 4), d: lower.slice(3) };
+        const roots = [...order].map(key => checkpointFixture(t, files[key]));
+        if (proof === 'lower' || proof === 'both') roots.push(checkpointFixture(t, lower));
+        if (proof === 'higher' || proof === 'both') roots.push(checkpointFixture(t, higher));
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (proof === 'none' || proof === 'both') {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          const receipt = await collectNoriUsageSources({ config: await read(t, roots), bounds, readNativePrices: false });
+          assert.equal(receipt.coverage.complete, false);
+          assert.ok(receipt.rows.every(row => row.in !== 44 && (!alternate || row.in !== 33)));
+          return;
+        }
+        assert.equal((await refresh()).refresh.accepted, 5);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 5);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), proof === 'higher' ? 132 : alternate ? 120 : 108);
+      });
+    }
+  }
+
+  for (const history of ['start', 'resume', 'advance']) for (const zero of [false, true])
+    for (const reverse of [false, true]) for (const variant of ['same-turn', 'other-turn', 'same-time']) {
+    test('a copied reset connects the earlier and later parts of the sequence, ' + [mode, zero, reverse, variant, history], async t => {
+      const resumed = history !== 'start';
+      const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+      const start = cumulative(snapshot(33, 3, 0));
+      const reset = cumulative(snapshot(11, 1, 0), at(2));
+      const later = [cumulative(snapshot(22, 2, 0), at(3)), cumulative(snapshot(33, 3, 0), variant === 'same-time' ? time : at(4))];
+      if (variant === 'other-turn') for (const event of later) Object.assign(event.payload, { turn_id: 'turn-2', model: 'gpt-5.4-mini' });
+      const middle = cumulative(snapshot(44, 4, 0), at(1));
+      const extra = history === 'advance' ? [cumulative(snapshot(55, 5, 0), at(1))] : [];
+      const segment = [resumed ? middle : start, ...extra, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), reset];
+      const roots = [checkpointFixture(t, segment),
+        checkpointFixture(t, [reset, ...later]), checkpointFixture(t, [later.at(-1)])];
+      if (resumed) roots.unshift(checkpointFixture(t, [start, middle]));
+      if (reverse) roots.reverse();
+      const service = nativeService();
+      const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      const count = (resumed ? 5 : 4) + extra.length;
+      if (resumed && variant === 'same-time') {
+        // The final (33,3) also starts the (33,3) → (44,4) fragment.
+        // Either order fits, even with the standalone (33,3) copy.
+        await assert.rejects(refresh(), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        const other = nativeService();
+        const opposite = [...roots, checkpointFixture(t, [...segment, ...later, middle])];
+        const config = await read(t, opposite);
+        assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl: other.fetchImpl })).refresh.accepted, count);
+        const retry = await read(t, opposite.reverse());
+        assert.equal((await refreshNoriUsage({ config: retry, bounds, now, fetchImpl: other.fetchImpl })).refresh.skipped, count);
+        assert.equal([...other.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 96 + extra.length * 12);
+        roots.push(checkpointFixture(t, [start, ...segment, ...later]));
+      }
+      assert.equal((await refresh()).refresh.accepted, count);
+      roots.reverse();
+      assert.equal((await refresh()).refresh.skipped, count);
+      assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), (resumed ? 84 : 72) + extra.length * 12);
+    });
+  }
+
+  for (const skew of [0, 1, -1]) for (const twice of [false, true]) {
+    for (const reverse of [false, true]) for (const copy of [false, true]) {
+      test('mixed journals preserve the first charge across a shared reset, ' + [mode, skew, twice, reverse, copy], async t => {
+        const total = snapshot(22, 2, 0), shared = snapshot(11, 1, 0), small = snapshot(4, 1, 0);
+        const end = new Date(Date.parse(time) + skew).toISOString();
+        const last = cumulative(total, end);
+        const a = [record('first', total), cumulative(total), record('second', shared), cumulative(shared)];
+        const b = [cumulative(shared), ...(twice ? [record('third', small), cumulative(small)] : []),
+          { ...record('last', twice ? snapshot(18, 1, 0) : shared), timestamp: end }, last];
+        const root = checkpointFixture(t, reverse ? b : a);
+        codexJournal(root.codexRoots[0].root, 'second.jsonl', { events: reverse ? a : b });
+        if (copy) codexJournal(root.codexRoots[0].root, 'tail.jsonl', { events: [last] });
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+        const count = twice ? 4 : 3;
+        assert.equal((await refresh()).refresh.accepted, count);
+        assert.equal((await refresh()).refresh.skipped, count);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), twice ? 60 : 48);
+        service.requests.length = 0;
+        const rotated = await read(t, [checkpointFixture(t, [last])]);
+        await assert.rejects(refreshNoriUsage({ config: rotated, bounds, now, fetchImpl: service.fetchImpl }),
+          /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh()).refresh.skipped, count);
+      });
+    }
+  }
+
+  for (const skew of [-1, 0, 1]) for (const input of [11, 4]) for (const reverse of [false, true]) {
+    for (const copy of [false, true]) for (const layout of ['shared', 'repeat', 'append', 'bridge']) {
+      test('a copied ordinary step still precedes a mixed reset on rotation, ' + [mode, skew, input, reverse, copy, layout], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0), reset = snapshot(input, 1, 0);
+        const earlier = cumulative(total, at(1500)), shared = cumulative(total, at(2000));
+        const repeated = layout === 'repeat' || layout === 'bridge';
+        const last = cumulative(reset, at((repeated ? 1500 : 2000) + skew));
+        const a = [record('one', usage), cumulative(usage), { ...record('two', usage), timestamp: at(1000) },
+          ...(repeated ? [earlier] : []), ...(layout === 'bridge' ? [] : [shared])];
+        const b = [shared, { ...record('three', reset), timestamp: at(2001) }, last];
+        const service = nativeService();
+        const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+        if (layout === 'append') assert.equal((await refresh(checkpointFixture(t, a))).refresh.accepted, 2);
+        const root = checkpointFixture(t, reverse ? b : a);
+        codexJournal(root.codexRoots[0].root, 'second.jsonl', { events: reverse ? a : b });
+        if (layout === 'bridge') codexJournal(root.codexRoots[0].root, 'middle.jsonl', { events: [earlier, shared] });
+        if (copy) codexJournal(root.codexRoots[0].root, 'tail.jsonl', { events: [last] });
+        assert.equal((await refresh(root)).refresh.accepted, layout === 'append' ? 1 : 3);
+        assert.equal((await refresh(root)).refresh.skipped, 3);
+        service.requests.length = 0;
+        await assert.rejects(refresh(checkpointFixture(t, [last])), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh(root)).refresh.skipped, 3);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 25 + input);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) for (const change of ['missing', 'extra', 'model', 'reasoning']) {
+    test('mixed journals still reject disputed usage across a shared reset, ' + [mode, reverse, change], async t => {
+      const total = snapshot(22, 2, 0), shared = snapshot(11, 1, 0);
+      const last = structuredClone(shared);
+      if (change === 'missing') delete last.output_tokens;
+      if (change === 'extra') last.input_tokens++;
+      const a = [record('first', total), cumulative(total), record('second', shared), cumulative(shared)];
+      const b = [cumulative(shared), record('last', last), cumulative(total)];
+      const root = checkpointFixture(t, reverse ? b : a);
+      codexJournal(root.codexRoots[0].root, 'second.jsonl', { events: reverse ? a : b });
+      codexJournal(root.codexRoots[0].root, 'tail.jsonl', {
+        events: [cumulative(snapshot(22, 2, change === 'reasoning' ? 1 : 0))],
+        model: change === 'model' ? 'another-model' : 'gpt-5.4-mini',
+      });
+      const service = nativeService(), config = await read(t, [root]);
+      await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    });
+  }
+
+  for (const zero of [false, true]) for (const layout of ['local', 'mixed', 'split', 'reverse']) {
+    for (const advance of [false, true]) for (const skew of [-1, 0, 1])
+      for (const variant of ['alone', 'tail', 'conflict', 'prior']) {
+      if (layout === 'mixed' && variant === 'prior') continue;
+      test('a repeated checkpoint bridges two files across a real reset, ' + [mode, zero, layout, advance, skew, variant], async t => {
+        const total = snapshot(22, 2, 0);
+        const shared = cumulative(total, new Date(Date.parse(time) + skew).toISOString());
+        const prefix = [cumulative(total), shared], suffix = [shared];
+        if (advance) suffix.push(cumulative(snapshot(33, 3, 0)));
+        if (zero) suffix.push(cumulative(snapshot(0, 0, 0)));
+        suffix.push(cumulative(snapshot(11, 1, 0)), cumulative(total));
+        if (layout === 'mixed') {
+          prefix.unshift(record('first', total));
+          if (advance) suffix.unshift(record('extra', snapshot(11, 1, 0)));
+          suffix.unshift(record('second', snapshot(11, 1, 0)), record('third', snapshot(11, 1, 0)));
+        }
+        if (variant === 'conflict') suffix[0] = cumulative(snapshot(22, 2, 1), shared.timestamp);
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local' || layout === 'mixed') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: suffix });
+        else roots.push(checkpointFixture(t, suffix));
+        if (variant === 'tail') roots.push(checkpointFixture(t, [suffix.at(-1)]));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (variant === 'conflict') {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        if (variant === 'prior') priorStep(service, time, 22, 2, [0, 0]);
+        const expected = advance ? [12, 12, 12, 24] : [12, 12, 24];
+        assert.equal((await refresh()).refresh.accepted, expected.length - Number(variant === 'prior'));
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, expected.length);
+        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), expected);
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const layout of ['local', 'split']) {
+    for (const skew of [-1, 0, 1]) for (const extra of [false, true]) {
+      test('a repeated checkpoint bridges three files across a real reset, ' + [mode, zero, layout, skew, extra], async t => {
+        const total = snapshot(22, 2, 0);
+        const shared = cumulative(total, new Date(Date.parse(time) + skew).toISOString());
+        const prefix = [cumulative(total), shared], suffix = [shared];
+        if (zero) suffix.push(cumulative(snapshot(0, 0, 0)));
+        suffix.push(cumulative(snapshot(11, 1, 0)), cumulative(total));
+        const middle = cumulative(total, new Date(Date.parse(time) + 12).toISOString());
+        suffix[0] = middle;
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: suffix });
+        else roots.push(checkpointFixture(t, suffix));
+        roots.push(checkpointFixture(t, [shared, middle]));
+        if (extra) roots.push(checkpointFixture(t, [suffix.at(-1)]));
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        // An independent export of prefix + suffix has already merged
+        // the initial row before seeing the middle file's observation.
+        if (layout === 'local' && skew && (mode === 'daily' || mode === 'wide')) {
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        assert.equal((await refresh()).refresh.accepted, 3);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 3);
+        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), [12, 12, 24]);
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const layout of ['single', 'split', 'reverse']) {
+    for (const skew of [-1, 0, 1]) for (const before of [false, true]) for (const mixed of [false, true]) {
+      test('same-clock repeats belong to their own increment across a reset, ' +
+        [mode, zero, layout, skew, before, mixed], async t => {
+        const observed = new Date(Date.parse(time) + skew).toISOString();
+        const total = snapshot(22, 2, 0), half = snapshot(11, 1, 0);
+        const events = [cumulative(total)];
+        if (before) events.push(cumulative(total, observed));
+        if (zero) events.push(cumulative(snapshot(0, 0, 0)));
+        events.push(cumulative(half), cumulative(total), cumulative(total, observed));
+        if (mixed) events.unshift(record('first', total), record('second', half), record('third', half));
+        const roots = [checkpointFixture(t, events)];
+        if (layout !== 'single') roots.push(checkpointFixture(t, [events.at(-1)]));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, 3);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 3);
+        assert.deepEqual([...service.reported.values()].map(r => r.in + r.out).sort((a, b) => a - b), [12, 12, 24]);
+      });
+    }
+  }
+
+  for (const skew of [-1, 0, 1]) for (const zero of [false, true]) for (const variant of ['distinct', 'reasoning', 'cache', 'model']) {
+    test('same-clock repeat evidence stays within the reset sequence, ' + [mode, skew, zero, variant], async t => {
+      const observed = new Date(Date.parse(time) + skew).toISOString();
+      const initial = { ...snapshot(22, 2, 0), cached_input_tokens: 0 };
+      const final = { ...snapshot(22, 2, 1), cached_input_tokens: 3 };
+      const repeat = cumulative({ ...final }, observed);
+      if (variant === 'reasoning') repeat.payload.info.total_token_usage.reasoning_output_tokens = 0;
+      if (variant === 'cache') repeat.payload.info.total_token_usage.cached_input_tokens = 2;
+      if (variant === 'model') repeat.payload.model = 'other-model';
+      const events = [cumulative(initial), cumulative(initial, observed)];
+      if (zero) events.push(cumulative(snapshot(0, 0, 0)));
+      events.push(cumulative({ ...snapshot(11, 1, 0), cached_input_tokens: 0 }), cumulative(final), repeat);
+      const root = checkpointFixture(t, events);
+      const service = nativeService();
+      const refresh = async () => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      if (variant !== 'distinct') {
+        await assert.rejects(refresh(), /Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        return;
+      }
+      assert.equal((await refresh()).refresh.accepted, 3);
+      assert.equal((await refresh()).refresh.skipped, 3);
+      assert.deepEqual([...service.reported.values()].map(r => [r.in, r.cache_read, r.reasoning]).sort(),
+        [[22, 0, 0], [11, 0, 0], [8, 3, 1]].sort());
+    });
+  }
+
+  for (const skew of [0, 1, -1]) for (const zero of [false, true]) {
+    for (const layout of ['single', 'local', 'split', 'reverse']) for (const copy of [false, true]) {
+      test('an initial total survives two linked resets at the same clock, ' + [mode, skew, zero, layout, copy], async t => {
+        const total = snapshot(22, 2, 0), shared = cumulative(snapshot(11, 1, 0));
+        const last = cumulative(total, new Date(Date.parse(time) + skew).toISOString());
+        const zeros = () => zero ? [cumulative(snapshot(0, 0, 0))] : [];
+        const prefix = [cumulative(total), ...zeros(), shared];
+        const suffix = [shared, ...zeros(), cumulative(snapshot(4, 1, 0)), last];
+        if (layout === 'single') prefix.push(...suffix.slice(1));
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: suffix });
+        if (layout === 'split' || layout === 'reverse') roots.push(checkpointFixture(t, suffix));
+        if (copy) roots.push(checkpointFixture(t, [last]));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        assert.equal((await refresh()).refresh.accepted, 4);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 4);
+        assert.deepEqual([...service.reported.values()].map(row => row.in + row.out).sort((a, b) => a - b), [5, 12, 19, 24]);
+      });
+    }
+  }
+
+  for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const history of ['legacy', 'later', 'gap', 'branch']) {
+      test('reset ancestry across three journals requires an exact path, ' + [mode, order, history], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const total = snapshot(22, 2, 0), shared = cumulative(snapshot(11, 1, 0));
+        const bridge = cumulative(snapshot(4, 1, 0));
+        const last = cumulative(total, at(1));
+        const journals = {
+          a: checkpointFixture(t, [cumulative(total), shared]),
+          b: checkpointFixture(t, [shared, cumulative(snapshot(15, 2, 0)), bridge]),
+          c: checkpointFixture(t, [history === 'gap' ? { ...bridge, timestamp: at(-1) } : bridge,
+            cumulative(snapshot(3, 1, 0)), last]),
+        };
+        const roots = [...order].map(key => journals[key]);
+        const service = nativeService();
+        const refresh = async files => refreshNoriUsage({ config: await read(t, files), bounds, now, fetchImpl: service.fetchImpl });
+        if (history === 'branch') roots.push(checkpointFixture(t, [shared, cumulative(snapshot(7, 1, 0))]));
+        if (history === 'branch' || history === 'gap') {
+          await assert.rejects(refresh(roots), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        if (history === 'legacy') priorStep(service, time, 22, 2);
+        else assert.equal((await refresh([journals.c])).refresh.accepted, 3);
+        const result = await refresh(roots);
+        assert.equal(result.refresh.accepted, history === 'legacy' ? 5 : 3);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 6);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 70);
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const repeat of [false, true]) {
+    for (const mixed of [false, true]) for (const layout of ['alone', 'local', 'split']) {
+      test('the pre-reset observation shares a clock with the final copy, ' + [mode, zero, repeat, mixed, layout], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const total = snapshot(22, 2, 0), increment = snapshot(11, 1, 0);
+        const start = cumulative(total);
+        const events = [start, ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []),
+          cumulative(increment, at(2)), ...(repeat ? [cumulative(total, at(3))] : []), cumulative(total)];
+        if (mixed) events.push(record('first', total), { ...record('second', increment), timestamp: at(2) },
+          { ...record('third', increment), timestamp: at(3) });
+        const full = checkpointFixture(t, events), roots = [full];
+        if (layout === 'local') codexJournal(full.codexRoots[0].root, 'tail.jsonl', { events: [start] });
+        if (layout === 'split') roots.push(checkpointFixture(t, [start]));
+        const service = nativeService();
+        const refresh = async () => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (mixed && zero && !repeat) {
+          // The only closing snapshot is dated before the explicit
+          // zero, but the matching response belongs to the other side.
+          // As on the baseline, do not move calls across that boundary.
+          await assert.rejects(refresh(), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        assert.equal((await refresh()).refresh.accepted, 3);
+        roots.reverse();
+        assert.equal((await refresh()).refresh.skipped, 3);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 48);
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const reverse of [false, true]) {
+    for (const copy of [false, true]) for (const history of ['matched', 'legacy', 'different']) {
+      test('restore pre-reset history after the later sequence was charged, ' + [mode, zero, reverse, copy, history], async t => {
+        const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+        const total = snapshot(22, 2, 0), increment = snapshot(11, 1, 0);
+        const reset = cumulative(increment, at(2)), last = cumulative(total, at(3));
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        if (history === 'legacy') {
+          priorStep(service, at(2), 11, 1);
+          priorStep(service, at(3), 11, 1);
+        } else {
+          const suffix = checkpointFixture(t, [reset, history === 'different' ? cumulative(total, at(4)) : last]);
+          assert.equal((await refresh([suffix])).refresh.accepted, 2);
+        }
+        const full = checkpointFixture(t, [cumulative(total), ...(zero ? [cumulative(snapshot(0, 0, 0), at(1))] : []), reset, last]);
+        const roots = copy ? [full, checkpointFixture(t, [last])] : [full];
+        if (reverse) roots.reverse();
+        service.requests.length = 0;
+        if (history === 'different') {
+          await assert.rejects(refresh(roots), /Conflicting native reported/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        const result = await refresh(roots);
+        assert.deepEqual([result.refresh.accepted, result.refresh.skipped], [1, 2]);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 3);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 48);
+      });
+    }
+  }
+
+  for (const mixed of [true, false]) for (const reverse of [false, true]) {
+    for (const offset of [-2000, -1, 0, 1]) for (const first of ['together', 'earlier', 'later']) {
+      test('separate roots meet at a known reset boundary, ' + [mode, mixed, reverse, offset, first], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+        const reset = checkpointFixture(t, [cumulative(snapshot(33, 3, 0), at(1000)), cumulative(snapshot(0, 0, 0), at(2000)),
+          second(cumulative(usage, at(3000))), second(cumulative(total, at(4000))),
+          ...(mixed ? [second({ ...record('a', usage), timestamp: at(3001) }),
+            second({ ...record('b', usage), timestamp: at(4001) })] : [])]);
+        const earlier = checkpointFixture(t, [cumulative(total, at(2000 + offset))]);
+        const service = nativeService();
+        const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+        const count = first === 'earlier' ? 1 : first === 'later' ? 3 : 0;
+        if (count) assert.equal((await refresh([first === 'earlier' ? earlier : reset])).refresh.accepted, count);
+        service.requests.length = 0;
+        const roots = reverse ? [earlier, reset] : [reset, earlier];
+        if (offset >= 0) {
+          await assert.rejects(refresh(roots), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          return;
+        }
+        const result = await refresh(roots);
+        assert.deepEqual([result.refresh.accepted, result.refresh.skipped], [4 - count, count]);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 4);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), 84);
+      });
+    }
+  }
+
+  for (const reverse of [false, true]) for (const earlier of [false, true]) for (const mixed of [false, true]) {
+    test('a previously charged reset keeps the earliest boundary, ' + [mode, reverse, earlier, mixed], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const second = event => ({ ...event, payload: { ...event.payload, turn_id: 'turn-2', model: 'gpt-5.4-mini' } });
+      const reset = ms => checkpointFixture(t, [cumulative(snapshot(33, 3, 0), at(1000)), cumulative(snapshot(0, 0, 0), at(ms)),
+        second(cumulative(usage, at(3000))), second(cumulative(total, at(4000))),
+        ...(mixed ? [second({ ...record('a', usage), timestamp: at(3001) }),
+          second({ ...record('b', usage), timestamp: at(4001) })] : [])]);
+      const service = nativeService();
+      const refresh = async roots => refreshNoriUsage({ config: await read(t, roots), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh([reset(2000)])).refresh.accepted, 3);
+      const roots = [reset(2500), checkpointFixture(t, [cumulative(total, at(earlier ? 1999 : 2000))])];
+      if (reverse) roots.reverse();
+      service.requests.length = 0;
+      if (earlier) {
+        assert.equal((await refresh(roots)).refresh.accepted, 1);
+        assert.equal((await refresh(roots.reverse())).refresh.skipped, 4);
+      } else {
+        await assert.rejects(refresh(roots), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      }
+    });
+  }
+
+  for (const reverse of [false, true]) for (const layout of ['alone', 'local', 'split']) {
+    for (const reset of ['none', 'zero', 'decrease']) for (const repeat of [false, true]) {
+      test('mixed charges survive removal of calls with cumulative history intact, ' +
+          [mode, reverse, layout, reset, repeat], async t => {
+        const at = ms => new Date(Date.parse(time) + ms).toISOString();
+        const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+        const earlier = cumulative(snapshot(33, 3, 0), at(-2000));
+        earlier.payload.turn_id = 'prior';
+        earlier.payload.model = 'gpt-5.4-mini';
+        const checkpoints = [...(reset === 'none' ? [] : [earlier]),
+          ...(reset === 'zero' ? [cumulative(snapshot(0, 0, 0), at(-1000))] : []),
+          cumulative(usage), cumulative(total, at(1000)), ...(repeat ? [cumulative(total, at(999))] : [])];
+        const records = [record('first', usage), { ...record('second', usage), timestamp: at(repeat ? 1001 : 1000) }];
+        const tail = checkpointFixture(t, [checkpoints.at(-1)]);
+        const service = nativeService();
+        const refresh = async (mixed, flip) => {
+          const full = checkpointFixture(t, [...(mixed ? records : []), ...checkpoints]);
+          const roots = [full];
+          if (layout === 'local') codexJournal(full.codexRoots[0].root, 'tail.jsonl', { events: [checkpoints.at(-1)] });
+          if (layout === 'split') roots.push(tail);
+          const config = await read(t, flip ? roots.reverse() : roots);
+          return refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+        };
+        const count = reset === 'none' ? 2 : 3;
+        assert.equal((await refresh(true, reverse)).refresh.accepted, count);
+        service.requests.length = 0;
+        await assert.rejects(refresh(false, !reverse), /Conflicting native reported/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+        assert.equal((await refresh(true, !reverse)).refresh.skipped, count);
+        assert.equal([...service.reported.values()].reduce((sum, row) => sum + row.in + row.out, 0), count === 2 ? 24 : 60);
+      });
+    }
+  }
+
+  for (const zero of [false, true]) for (const reverse of [false, true]) {
+    test('equal totals in an independent sequence after mixed charges, ' + [mode, zero, reverse], async t => {
+      const at = ms => new Date(Date.parse(time) + ms).toISOString();
+      const usage = snapshot(11, 1, 0), total = snapshot(22, 2, 0);
+      const mixed = checkpointFixture(t, [record('first', usage), { ...record('second', usage), timestamp: at(1000) },
+        cumulative(usage), cumulative(total, at(1000))]);
+      const later = checkpointFixture(t, [cumulative(snapshot(33, 3, 0), at(2000)),
+        ...(zero ? [cumulative(snapshot(0, 0, 0), at(3000))] : []),
+        cumulative(usage, at(4000)), cumulative(total, at(5000))]);
+      const service = nativeService();
+      const refresh = async root => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      const roots = reverse ? [later, mixed] : [mixed, later];
+      for (const root of roots) assert.equal((await refresh(root)).refresh.accepted, root === mixed ? 2 : 3);
+      for (const root of roots) assert.equal((await refresh(root)).refresh.skipped, root === mixed ? 2 : 3);
+      assert.equal(service.reported.size, 5);
+    });
+  }
+
+  for (const gap of [3600000, 25 * 3600000 - 1, 25 * 3600000, 25 * 3600000 + 1]) {
+    for (const layout of ['alone', 'copy', 'reverse']) for (const mixed of [false, true]) for (const laterFirst of [false, true]) {
+      test('equal daily totals separated by an overnight reset, ' + [mode, gap, layout, mixed, laterFirst], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const usage = snapshot(8, 2, 0), last = cumulative(usage, at(gap));
+        const events = [cumulative(usage, at(-1800000)), cumulative(snapshot(0, 0, 0), at(-900000)), last];
+        if (mixed) events.push({ ...record('after-reset', usage), timestamp: at(gap) });
+        const roots = [checkpointFixture(t, events)];
+        if (layout !== 'alone') roots.push(checkpointFixture(t, [last]));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+        const days = laterFirst ? [bounds, early] : [early, bounds];
+        for (const day of days) assert.equal((await refresh(day)).refresh.accepted, 1);
+        roots.reverse();
+        for (const day of days) assert.equal((await refresh(day)).refresh.skipped, 1);
+        assert.deepEqual([...service.reported.values()].map(row => [row.t, row.in, row.out]).sort(),
+          [[at(-1800000), 8, 2], [at(gap), 8, 2]]);
+      });
+    }
+  }
+
+  for (const side of [-1, 1]) for (const reverse of [false, true]) for (const repeated of [false, true]) {
+    test('neighboring suffix keys round-trip alongside an independent thread, ' + [mode, side, reverse, repeated], async t => {
+      const at = ms => new Date(Date.parse(side < 0 ? bounds.start : bounds.end) + side * 3000 + ms).toISOString();
+      const total = snapshot(22, 2, 0), last = cumulative(total, at(0));
+      const full = [cumulative(snapshot(11, 1, 0), at(-2000)), ...(repeated ? [cumulative(total, at(-1000))] : []), last];
+      const root = checkpointFixture(t, reverse ? [last] : full);
+      const dir = root.codexRoots[0].root;
+      codexJournal(dir, 'second.jsonl', { events: reverse ? full : [last] });
+      codexJournal(dir, 'independent.jsonl', { thread: 'independent', events: [cumulative(snapshot(33, 3, 0))] });
+      const service = nativeService();
+      const refresh = async () => refreshNoriUsage({ config: await read(t, [root]), bounds, now, fetchImpl: service.fetchImpl });
+      assert.equal((await refresh()).refresh.accepted, 1);
+      assert.equal((await refresh()).refresh.skipped, 1);
+      assert.deepEqual([...service.reported.values()].map(row => row.in + row.out), [36]);
+    });
+  }
+
+  for (const gap of [1000, 25 * 3600000 - 1, 25 * 3600000, 25 * 3600000 + 1]) {
+    for (const layout of ['local', 'split', 'reverse', 'repeat', 'repeat-reverse']) for (const zero of [false, true]) for (const laterFirst of [false, true]) {
+      test('an ordinary checkpoint copy connects an overnight reset, ' + [mode, gap, layout, zero, laterFirst], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const total = snapshot(22, 2, 0), shared = cumulative(snapshot(33, 3, 0), at(-2000));
+        const repeated = layout.startsWith('repeat');
+        const prefix = [cumulative(total, at(-4000)), repeated ? cumulative(snapshot(33, 3, 0), at(-3000)) : shared];
+        const suffix = [shared, ...(zero ? [cumulative(snapshot(0, 0, 0), at(-1000))] : []), cumulative(total, at(gap))];
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'continuation.jsonl', { events: suffix });
+        else roots.push(checkpointFixture(t, suffix));
+        if (repeated) roots.push(checkpointFixture(t, [prefix[1], shared]));
+        if (layout.endsWith('reverse')) roots.reverse();
+        const service = nativeService();
+        const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+        const days = laterFirst ? [bounds, early] : [early, bounds];
+        for (const day of days) assert.equal((await refresh(day)).refresh.accepted, day === early ? 2 : 1);
+        roots.reverse();
+        for (const day of days) assert.equal((await refresh(day)).refresh.skipped, day === early ? 2 : 1);
+        assert.deepEqual([...service.reported.values()].map(row => row.in + row.out).sort((a, b) => a - b), [12, 24, 24]);
+      });
+    }
+  }
+
+  for (const gap of [1000, 25 * 3600000 - 1, 25 * 3600000, 25 * 3600000 + 1]) {
+    for (const layout of ['local', 'split', 'reverse']) for (const zero of [false, true]) for (const laterFirst of [false, true]) {
+      test('a copied reset step continues on another date, ' + [mode, gap, layout, zero, laterFirst], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const total = snapshot(22, 2, 0), shared = cumulative(snapshot(11, 1, 0), at(gap));
+        const prefix = [cumulative(total, at(-3000)), ...(zero ? [cumulative(snapshot(0, 0, 0), at(-2000))] : []), shared];
+        const suffix = [shared, cumulative(total, at(gap + 1000))];
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'continuation.jsonl', { events: suffix });
+        else roots.push(checkpointFixture(t, suffix));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+        const days = laterFirst ? [bounds, early] : [early, bounds];
+        for (const day of days) assert.equal((await refresh(day)).refresh.accepted, day === early ? 1 : 2);
+        roots.reverse();
+        for (const day of days) assert.equal((await refresh(day)).refresh.skipped, day === early ? 1 : 2);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 48);
+      });
+    }
+  }
+
+  for (const gap of [1000, 25 * 3600000 - 1, 25 * 3600000, 25 * 3600000 + 1]) {
+    for (const layout of ['single', 'local', 'split', 'reverse']) for (const zero of [false, true]) for (const laterFirst of [false, true]) {
+      test('two consecutive resets share a step across files, ' + [mode, gap, layout, zero, laterFirst], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const total = snapshot(22, 2, 0), shared = cumulative(snapshot(11, 1, 0), at(-2000));
+        const prefix = [cumulative(total, at(-3000)), ...(zero ? [cumulative(snapshot(0, 0, 0), at(-2500))] : []), shared];
+        const suffix = [shared, cumulative(snapshot(0, 0, 0), at(-1000)), cumulative(total, at(gap))];
+        if (layout === 'single') prefix.push(...suffix.slice(1));
+        const roots = [checkpointFixture(t, prefix)];
+        if (layout === 'local') codexJournal(roots[0].codexRoots[0].root, 'second.jsonl', { events: suffix });
+        if (layout === 'split' || layout === 'reverse') roots.push(checkpointFixture(t, suffix));
+        if (layout === 'reverse') roots.reverse();
+        const service = nativeService();
+        const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+        const days = laterFirst ? [bounds, early] : [early, bounds];
+        for (const day of days) assert.equal((await refresh(day)).refresh.accepted, day === early ? 2 : 1);
+        roots.reverse();
+        for (const day of days) assert.equal((await refresh(day)).refresh.skipped, day === early ? 2 : 1);
+        assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 60);
+      });
+    }
+  }
+
+  for (const gap of [1000, 25 * 3600000]) for (const order of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+    for (const change of ['linked', 'gap', 'wrong turn']) {
+      test('a cross-file reset chain needs each intervening step, ' + [mode, gap, order, change], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const total = snapshot(22, 2, 0);
+        const left = cumulative(snapshot(11, 1, 0), at(-4000));
+        const right = cumulative(snapshot(4, 1, 0), at(gap));
+        const bridge = structuredClone(right);
+        if (change === 'wrong turn') bridge.payload.turn_id = 'another-turn';
+        if (change === 'gap') bridge.timestamp = at(gap - 1);
+        const journals = {
+          a: checkpointFixture(t, [cumulative(total, at(-5000)), left]),
+          b: checkpointFixture(t, [left, cumulative(snapshot(33, 3, 0), at(-3000)),
+            cumulative(snapshot(0, 0, 0), at(-2000)), bridge]),
+          c: checkpointFixture(t, [right, cumulative(total, at(gap + 1))]),
+        };
+        const service = nativeService();
+        const refresh = async (files, day) => refreshNoriUsage({
+          config: await read(t, [...files].map(key => journals[key]), day), bounds: day, now, fetchImpl: service.fetchImpl,
+        });
+        assert.equal((await refresh('c', bounds)).refresh.accepted, 2);
+        service.requests.length = 0;
+        if (change === 'linked') {
+          assert.equal((await refresh(order, early)).refresh.accepted, 3);
+          assert.equal((await refresh(order, early)).refresh.skipped, 3);
+          assert.equal([...service.reported.values()].reduce((n, row) => n + row.in + row.out, 0), 84);
+        } else {
+          await assert.rejects(refresh(order, early), /Conflicting native reported|Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        }
+      });
+    }
+  }
+
+  for (const gap of [1000, 25 * 3600000]) for (const mixed of [false, true]) for (const reverse of [false, true]) {
+    for (const change of ['match', 'clock', 'turn', 'missing']) {
+      test('reset continuation needs the same physical transition, ' + [mode, gap, mixed, reverse, change], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const total = snapshot(22, 2, 0), usage = snapshot(11, 1, 0);
+        const original = cumulative(usage, at(gap));
+        const later = [original, cumulative(total, at(gap + 2))];
+        if (mixed) later.push({ ...record('later', total), timestamp: at(gap + 3) });
+        const service = nativeService();
+        const refresh = async (roots, day) => refreshNoriUsage({
+          config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl,
+        });
+        const suffix = checkpointFixture(t, later);
+        assert.equal((await refresh([suffix], bounds)).refresh.accepted, mixed ? 1 : 2);
+        const shared = cumulative(usage, at(change === 'clock' ? gap + 1 : gap));
+        if (change === 'turn') shared.payload.turn_id = 'other-turn';
+        const prefix = checkpointFixture(t, [cumulative(total, at(-3000)), cumulative(snapshot(0, 0, 0), at(-2000)), shared]);
+        const roots = change === 'missing' ? [prefix] : [prefix, suffix];
+        if (reverse) roots.reverse();
+        service.requests.length = 0;
+        // At the excluded endpoint this mixed whole-file export is
+        // already invalid on the baseline, before any ledger comparison.
+        if (change === 'match' && mode === 'combined' && mixed && gap === 25 * 3600000) {
+          await assert.rejects(refresh(roots, early), error =>
+            error.safeSummary?.includes('Exporter reported incomplete coverage'));
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        } else if (change === 'match') {
+          assert.equal((await refresh(roots, early)).refresh.accepted, 1);
+        } else {
+          await assert.rejects(refresh(roots, early), /Conflicting native reported|Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+        }
+      });
+    }
+  }
+
+  for (const mixed of [false, true]) for (const gap of [3600000, 25 * 3600000]) {
+    for (const change of ['earlier', 'later', 'detached', 'additional', 'increment']) {
+      test('an overnight reset separates only its proven physical pair, ' + [mode, mixed, gap, change], async t => {
+        const early = calendarDayBounds({ date: gap < 86400000 ? '2026-11-04' : '2026-11-03' });
+        const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+        const usage = snapshot(8, 2, 0);
+        const journal = (first, last) => [
+          cumulative(usage, at(first)), cumulative(snapshot(0, 0, 0), at(-900000)),
+          ...(change === 'increment' ? [cumulative(snapshot(4, 1, 0), at(last - 1))] : []),
+          cumulative(usage, at(last)),
+          ...(mixed ? [{ ...record('later', usage), timestamp: at(last) }] : []),
+        ];
+        const service = nativeService();
+        const refresh = async (events, day) => refreshNoriUsage({
+          config: await read(t, [checkpointFixture(t, events)], day), bounds: day, now, fetchImpl: service.fetchImpl,
+        });
+        const original = journal(-1800000, gap);
+        // Start without the earlier history. Otherwise a wide export
+        // already proves independence by the explicit reset timestamp.
+        assert.equal((await refresh(original.slice(2), bounds)).refresh.accepted, change === 'increment' && !mixed ? 2 : 1);
+        if (change === 'increment' || change === 'earlier') {
+          const restored = change === 'increment' ? original : journal(-1800001, gap);
+          assert.equal((await refresh(restored, early)).refresh.accepted, 1);
+          return;
+        }
+        if (change === 'additional') {
+          // A second, unlinked charge at the same total must still veto.
+          const other = nativeService();
+          const config = await read(t, [checkpointFixture(t, [cumulative(usage, at(gap + 1))])], bounds);
+          assert.equal((await refreshNoriUsage({ config, bounds, now, fetchImpl: other.fetchImpl })).refresh.accepted, 1);
+          for (const [id, row] of other.reported) service.reported.set(id, row);
+        }
+        const next = change === 'detached' ? [original[0]] :
+          journal(-1800000, change === 'later' ? gap + 1 : gap);
+        service.requests.length = 0;
+        await assert.rejects(refresh(next, early), /Conflicting native reported|Incomplete owned/);
+        assert.ok(service.requests.every(r => r.method !== 'POST'));
+      });
+    }
+  }
+
+  for (const side of [-1, 1]) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
+    for (const first of ['call', 'step', 'legacy']) for (const reset of ['after', 'between', 'at']) {
+      // A leading zero cannot establish a reset before the first step.
+      if (side < 0 && reset !== 'after') continue;
+      test('ledger guards follow the reset on either side of the cutoff, ' +
+        [mode, side, offset, reverse, first, reset], async t => {
+        const early = calendarDayBounds({ date: '2026-11-03' });
+        const stepAt = Date.parse(side > 0 ? early.end : bounds.start) - side * 1800000;
+        const callAt = Date.parse(side > 0 ? early.end : bounds.start) + side * (25 * 3600000 + offset);
+        const zeroAt = reset === 'after' ? Math.max(stepAt, callAt) + 100000 : callAt - (reset === 'between' ? 1 : 0);
+        const timestamp = new Date(stepAt).toISOString();
+        const step = cumulative(snapshot(8, 2, 0), timestamp);
+        const zero = cumulative(snapshot(0, 0, 0), new Date(zeroAt).toISOString());
+        const call = { ...record('distant', snapshot(8, 2, 0)), timestamp: new Date(callAt).toISOString() };
+        const roots = [checkpointFixture(t, [step, zero]), checkpointFixture(t, [call])];
+        if (reverse) roots.reverse();
+        const service = nativeService();
+        const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+        const [stepDay, callDay] = side > 0 ? [early, bounds] : [bounds, early];
+        // A combined wide export already refuses the day with the
+        // distant counterpart on the baseline. It cannot seed this order.
+        const outside = side > 0 ? offset >= 0 : offset > 0;
+        if (mode === 'combined' && first === 'step' && reset === 'after' && outside) {
+          await assert.rejects(refresh(stepDay), /Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          assert.equal((await refresh(callDay)).refresh.accepted, 1);
+          return;
+        }
+        if (first === 'legacy') priorStep(service, timestamp, 8, 2);
+        else assert.equal((await refresh(first === 'step' ? stepDay : callDay)).refresh.accepted, 1);
+        service.requests.length = 0;
+        roots.reverse();
+        const second = first === 'call' ? stepDay : callDay;
+        if (reset === 'after') {
+          await assert.rejects(refresh(second), /Conflicting native reported|Incomplete owned/);
+          assert.ok(service.requests.every(r => r.method !== 'POST'));
+          assert.equal(service.reported.size, 1);
+        } else {
+          assert.equal((await refresh(second)).refresh.accepted, 1);
+          assert.equal((await refresh(second)).refresh.skipped, 1);
+          assert.equal(service.reported.size, 2);
+        }
+      });
+    }
+  }
+
+  for (const first of ['step', 'call', 'legacy']) for (const offset of [-1, 0, 1]) for (const reverse of [false, true]) {
+    test('ledger dates straddle the private 25-hour cutoff, ' + [mode, first, offset, reverse], async t => {
+      const early = calendarDayBounds({ date: '2026-11-03' });
+      const timestamp = new Date(Date.parse(early.end) + 25 * 3600000 + offset).toISOString();
+      const step = cumulative(snapshot(8, 2, 0), timestamp);
+      const call = { ...record('adjacent', snapshot(8, 2, 0)), timestamp: new Date(Date.parse(early.end) - 1800000).toISOString() };
+      const roots = [checkpointFixture(t, [step]), checkpointFixture(t, [call])];
+      if (reverse) roots.reverse();
+      const service = nativeService();
+      const refresh = async day => refreshNoriUsage({ config: await read(t, roots, day), bounds: day, now, fetchImpl: service.fetchImpl });
+      // A combined wide file already refuses the earlier day when
+      // only its enclosing inventory can see the distant checkpoint.
+      if (mode === 'combined' && offset >= 0 && first === 'call') {
+        await assert.rejects(refresh(early), /Incomplete owned/);
+        assert.equal((await refresh(bounds)).refresh.accepted, 1);
+        assert.equal(service.reported.size, 1);
+        return;
+      }
+      if (first === 'legacy') priorStep(service, timestamp, 8, 2);
+      else assert.equal((await refresh(first === 'step' ? bounds : early)).refresh.accepted, 1);
+      service.requests.length = 0;
+      await assert.rejects(refresh(first === 'call' ? bounds : early), /Conflicting native reported|Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+      assert.equal(service.reported.size, 1);
+    });
+  }
+}
+
+for (const change of ['valid', 'missing', 'extra', 'short', 'long', 'invalid']) {
+  test('protected ledger guard validates private reset membership, ' + change, async t => {
+    const early = calendarDayBounds({ date: '2026-11-03' });
+    const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+    const timestamp = at(25 * 3600000);
+    const call = { ...record('outside', snapshot(8, 2, 0)), timestamp };
+    const step = cumulative(snapshot(8, 2, 0), at(-1800000));
+    const zero = cumulative(snapshot(0, 0, 0), at(25 * 3600000 + 1));
+    const roots = [checkpointFixture(t, [call]), checkpointFixture(t, [step, zero])];
+    const config = await readRoots(t, roots, true, early);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    assert.ok(!JSON.stringify(data).includes(timestamp));
+    const [guard] = data.ledgerGuards;
+    assert.equal(Buffer.from(guard[3], 'base64').length, 27 * 32);
+    if (change === 'missing') guard.pop();
+    if (change === 'extra') guard.push(null);
+    if (change === 'short') guard[3] = Buffer.alloc(26 * 32).toString('base64');
+    if (change === 'long') guard[3] = Buffer.alloc(28 * 32).toString('base64');
+    if (change === 'invalid') guard[3] = {};
+    writeFileSync(path, JSON.stringify(data));
+    const service = nativeService();
+    const result = refreshNoriUsage({ config, bounds: early, now, fetchImpl: service.fetchImpl });
+    if (change === 'valid') assert.equal((await result).refresh.accepted, 1);
+    else {
+      await assert.rejects(result, /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    }
+  });
+}
+
+for (const change of ['match', 'absent', 'reversed', 'self', 'cycle', 'parents', 'children', 'short', 'extra', 'object']) {
+  test('protected reset continuation requires an unambiguous link, ' + change, async t => {
+    const early = calendarDayBounds({ date: '2026-11-03' });
+    const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+    const total = snapshot(22, 2, 0), shared = cumulative(snapshot(11, 1, 0), at(25 * 3600000));
+    const prefix = checkpointFixture(t, [cumulative(total, at(-3000)), cumulative(snapshot(0, 0, 0), at(-2000)), shared]);
+    const suffix = checkpointFixture(t, [shared, cumulative(total, at(25 * 3600000 + 1))]);
+    const service = nativeService();
+    const refresh = (config, day) => refreshNoriUsage({ config, bounds: day, now, fetchImpl: service.fetchImpl });
+    assert.equal((await refresh(suffix, bounds)).refresh.accepted, 2);
+    const config = await readRoots(t, [prefix, suffix], true, early);
+    const path = config.imports[1].path, data = JSON.parse(readFileSync(path));
+    assert.ok(!JSON.stringify(data).includes(shared.timestamp));
+    for (const rid of service.reported.keys()) {
+      const stepId = Buffer.from(rid.slice('nori-usage:g1.'.length), 'base64url').toString('hex', 0, 32);
+      assert.ok(!JSON.stringify(data).includes(stepId));
+    }
+    const [[step, prior]] = data.ledgerLinks;
+    if (change === 'match') {
+      assert.equal((await refresh(config, early)).refresh.accepted, 1);
+      return;
+    }
+    const other = 'f'.repeat(64);
+    if (change === 'absent') delete data.ledgerLinks;
+    if (change === 'reversed') data.ledgerLinks = [[prior, step]];
+    if (change === 'self') data.ledgerLinks = [[step, step]];
+    if (change === 'cycle') data.ledgerLinks.push([prior, step]);
+    if (change === 'parents') data.ledgerLinks.push([step, other]);
+    if (change === 'children') data.ledgerLinks.push([other, prior]);
+    if (change === 'short') data.ledgerLinks = [[step, prior.slice(0, 24)]];
+    if (change === 'extra') data.ledgerLinks = [[step, prior, other]];
+    if (change === 'object') data.ledgerLinks = {};
+    writeFileSync(path, JSON.stringify(data));
+    service.requests.length = 0;
+    await assert.rejects(refresh(config, early), /Conflicting native reported|Incomplete owned/);
+    assert.ok(service.requests.every(r => r.method !== 'POST'));
+  });
+}
+
+for (const change of ['match', 'absent', 'wrong', 'short', 'extra', 'object', 'truncated marker',
+  'reversed', 'cycle', 'ambiguous', 'ordinary', 'conflicting kind']) {
+  test('protected cross-day reset needs both complete transition identities, ' + change, async t => {
+    const early = calendarDayBounds({ date: '2026-11-04' });
+    const at = ms => new Date(Date.parse(early.end) + ms).toISOString();
+    const usage = snapshot(8, 2, 0);
+    const events = [cumulative(usage, at(-2000)), cumulative(snapshot(0, 0, 0), at(-1000)),
+      cumulative(usage, at(1000)), { ...record('after', usage), timestamp: at(1001) }];
+    const root = checkpointFixture(t, events), service = nativeService();
+    const run = (config, day) => refreshNoriUsage({ config, bounds: day, now, fetchImpl: service.fetchImpl });
+    assert.equal((await run(root, bounds)).refresh.accepted, 1);
+    const config = await journalReader(t, root, true)(early);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    assert.equal(data.ledgerResets.length, 1);
+    const [[step, prior]] = data.ledgerResets;
+    for (const link of [step, prior]) assert.match(link, /^[0-9a-f]{64}$/);
+    assert.ok(!JSON.stringify(data).includes(at(1000)));
+    if (change === 'match') {
+      assert.equal((await run(config, early)).refresh.accepted, 1);
+      return;
+    }
+    if (change === 'absent') delete data.ledgerResets;
+    if (change === 'wrong') data.ledgerResets = [[step, 'f'.repeat(64)]];
+    if (change === 'short') data.ledgerResets[0][1] = prior.slice(0, 24);
+    if (change === 'reversed') data.ledgerResets = [[prior, step]];
+    if (change === 'cycle') data.ledgerResets.push([prior, step]);
+    if (change === 'ambiguous') data.ledgerResets.push([step, 'f'.repeat(64)]);
+    if (change === 'ordinary' || change === 'conflicting kind') data.ledgerLinks = [[step, prior]];
+    if (change === 'ordinary') delete data.ledgerResets;
+    if (change === 'extra') data.ledgerResets.push(null);
+    if (change === 'object') data.ledgerResets = {};
+    if (change === 'truncated marker') {
+      const [row] = service.reported.values();
+      row.agent = row.agent.replace(/(:acp-step-[0-9a-f]{24})[0-9a-f]{40}/, '$1');
+    }
+    writeFileSync(path, JSON.stringify(data));
+    service.requests.length = 0;
+    await assert.rejects(run(config, early), /Conflicting native reported|Incomplete owned/);
+    assert.ok(service.requests.every(r => r.method !== 'POST'));
+  });
+}
+
+for (const change of ['before', 'end', 'fraction', 'absent']) {
+  test('validate protected checkpoint clock, ' + change, async t => {
+    const root = checkpointFixture(t, [cumulative(snapshot(11, 1, 0))]);
+    const config = await journalReader(t, root, true)(bounds);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    const origin = data.origins[0];
+    assert.equal(origin[4], Date.parse(time));
+    if (change === 'absent') origin.pop();
+    else origin[4] = { before: Date.parse(bounds.start) - 1, end: Date.parse(bounds.end), fraction: Date.parse(time) + 0.5 }[change];
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config, change === 'absent' ? [11, 0, 0, 1, 0] : undefined);
+  });
+}
+
+for (const change of ['before', 'after', 'fraction', 'implicit', 'absent']) {
+  test('validate protected reset boundary, ' + change, async t => {
+    const at = ms => new Date(Date.parse(time) + ms).toISOString();
+    const root = checkpointFixture(t, [cumulative(snapshot(22, 2, 0)), cumulative(snapshot(0, 0, 0), at(1000)),
+      cumulative(snapshot(0, 0, 0), at(1500)), cumulative(snapshot(11, 1, 0), at(2000))]);
+    const config = await journalReader(t, root, true)(bounds);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    const origin = data.origins.find(([step, key]) => step === key);
+    assert.equal(origin[5], Date.parse(at(1000)));
+    if (change === 'absent') origin.pop();
+    else if (change === 'implicit') data.origins.find(([, key]) => !key).push(Date.parse(time));
+    else origin[5] = { before: Date.parse(bounds.start) - 1, after: origin[4] + 1, fraction: origin[5] + 0.5 }[change];
+    writeFileSync(path, JSON.stringify(data));
+    const service = nativeService();
+    const result = refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+    if (change === 'absent') assert.equal((await result).refresh.accepted, 2);
+    else {
+      await assert.rejects(result, /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    }
+  });
+}
+
+for (const order of [[0, 0], [1, 0], [-1], [2], [0.5], '0']) {
+  test('validate protected mixed step order, ' + JSON.stringify(order), async t => {
+    const before = snapshot(22, 2, 0), after = snapshot(11, 1, 0);
+    const root = checkpointFixture(t, [record('before', before), cumulative(before), record('after', after),
+      cumulative(after, new Date(Date.parse(time) - 1).toISOString())]);
+    const config = await journalReader(t, root, true)(bounds);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    assert.deepEqual(data.allocations[0][2], [0]);
+    data.allocations[0][2] = order;
+    writeFileSync(path, JSON.stringify(data));
+    await checkNative(config);
+  });
+}
+
+for (const reverse of [false, true]) for (const change of ['match', 'turn', 'step']) {
+  test('protected ACP reset ownership must agree across copies, ' + [reverse, change], async t => {
+    const zero = cumulative(snapshot(0, 0, 0), new Date(Date.parse(time) + 1).toISOString());
+    const total = cumulative(snapshot(22, 2, 0));
+    const events = [cumulative(snapshot(11, 1, 0)), total, zero, total];
+    const config = await readRoots(t, [checkpointFixture(t, events), checkpointFixture(t, events)], true);
+    const path = config.imports[1].path, data = JSON.parse(readFileSync(path));
+    const [sequence] = data.sequences;
+    const other = 'f'.repeat(64);
+    if (change === 'turn') sequence[0] = other;
+    if (change === 'step') {
+      const [[, reset]] = data.resetPairs;
+      data.endpoints.find(([id]) => id === reset)[1] = other;
+    }
+    writeFileSync(path, JSON.stringify(data));
+    if (reverse) config.imports.reverse();
+    const service = nativeService();
+    const refresh = refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl });
+    if (change === 'match') assert.equal((await refresh).refresh.accepted, 3);
+    else {
+      await assert.rejects(refresh, /Incomplete owned/);
+      assert.ok(service.requests.every(r => r.method !== 'POST'));
+    }
+  });
+}
+
+for (const change of ['absent', 'unknown', 'reverse', 'increment', 'self', 'truncated', 'extra']) {
+  test('protected reset relationship must link the first step to a confirmed reset, ' + change, async t => {
+    const at = i => new Date(Date.parse(time) + i * 1000).toISOString();
+    const root = checkpointFixture(t, [cumulative(snapshot(22, 2, 0)), cumulative(snapshot(11, 1, 0), at(1)),
+      cumulative(snapshot(22, 2, 0), at(2))]);
+    const config = await journalReader(t, root, true)(bounds);
+    const path = config.imports[0].path, data = JSON.parse(readFileSync(path));
+    const [[first, reset]] = data.resetPairs;
+    const [increment] = data.origins.find(([step, key]) => key && step !== key);
+    if (change === 'absent') delete data.resetPairs;
+    else data.resetPairs = [{ unknown: ['f'.repeat(64), reset], reverse: [reset, first], increment: [first, increment],
+      self: [reset, reset], truncated: [first], extra: [first, reset, increment] }[change]];
+    writeFileSync(path, JSON.stringify(data));
+    const service = nativeService();
+    await assert.rejects(refreshNoriUsage({ config, bounds, now, fetchImpl: service.fetchImpl }), /Incomplete owned/);
+    assert.ok(service.requests.every(r => r.method !== 'POST'));
+  });
 }

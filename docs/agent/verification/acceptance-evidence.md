@@ -1,5 +1,162 @@
 # Acceptance evidence
 
+## ACP checkpoint copies and ledger dates
+
+Refs #68 and #228 · SA-OBS-02 · 2027-01-02 PST · Codex · Open.
+The [offline regressions](../../../tests/nori-usage-sources.test.mjs) keep
+(11,1) followed by (22,2) at 24 tokens when another file starts at (22,2).
+A different thread still contributes its own 24. A later confirmed reset
+preserves all 84 tokens across four charges. A decrease from (22,2) to
+(11,1) and a return to (22,2) keep three charges totaling 48 tokens,
+with or without an explicit zero. This also holds when both totals
+repeat within one millisecond. Two files sharing a repeated (22,2) before
+the reset also retain all 48 tokens. Retrying in reverse skips three rows.
+If the second file advances to (33,3) before the reset, the ledger keeps
+four charges totaling 60 tokens and skips all four on retry.
+The fragments (33,3) → (11,1) → (22,2) and (22,2) → (33,3) alone
+leave the first charge ambiguous and produce no POST. With a continuous
+journal, starting at (33,3) yields 72 tokens and starting at (22,2)
+yields 60. Both retries skip four rows.
+Repeating the final (33,3) with a one-millisecond clock difference
+preserves these totals. With a further (25,3) between (22,2) and (33,3),
+the same totals span five rows. Contradictory histories leave neither
+starting amount on the receipt and produce no POST.
+Splitting the first fragment again at (11,1) leaves the same ambiguity.
+All six file orders refuse to POST until a continuous journal establishes
+the 72-token or 60-token order. A retry in reverse skips four rows.
+With two successive resets, all 24 orders of the four fragments
+(11,1) → (22,2), (22,2) → (44,4), (44,4) → (33,3) and (33,3) → (11,1)
+require evidence of the start. A continuous history starting at (22,2)
+charges 108 tokens and one starting at (44,4) charges 132. A reverse
+retry skips five rows. Conflicting histories produce no POST.
+When advances alternate with resets, the fragments (33,3) → (22,2) →
+(44,4) and (44,4) → (11,1) → (33,3) can support 120 or 132 tokens.
+Both the two-file and four-file layouts require one consistent order.
+Neither missing nor contradictory evidence permits a write.
+Two identical runs of (11,1) → (22,2) in one millisecond retain four
+charges totaling 48 tokens across a reset. A final snapshot copy adds
+nothing. A separate thread adds 84 tokens. A shorter file starting at
+(22,2) before the reset leaves the order ambiguous until a continuous
+journal confirms that earlier start, giving five charges and 72 tokens.
+For (11,1) → (22,2) → (11,1) → zero → (11,1), the four charges total
+48 tokens. A copy starting at the second snapshot leaves their order
+uncertain. Refresh stops before POST and the ledger stays at 48.
+A continuous history proving an additional initial (22,2) permits
+exactly one more charge. Retrying skips all five.
+For (11,1) → (22,2) → zero → (22,2), moving the zero one millisecond
+earlier or later leaves 48 tokens on the ledger. Across all six orders
+of the full journal, its final snapshot and a copy missing the first
+step, an uncertain extra charge stops refresh before POST. A continuous
+journal proving another reset permits one additional 24-token charge.
+Three (22,2) observations at offsets 0, 1 and 0 milliseconds followed
+by (33,3) retain 36 tokens with a final snapshot copy. A second file
+starting at the 1 ms observation creates a cycle. The reader refuses
+to POST on both a fresh ledger and a retry. A three-file cycle across
+midnight excludes only the disputed thread.
+A journal records (22,2), (11,1), (22,2) with the middle observation
+one millisecond across midnight. The day with both equal totals keeps
+36 tokens and the other keeps 12. The same holds across two files
+sharing the reset, with a final copy and on reverse-order retries.
+At one timestamp, (11,1), (22,2), (11,1) with five cache reads only
+on the final step records 28 uncached input, five cache reads and three
+output tokens. An isolated final copy cannot fill the first step's
+missing cache count. The ambiguous combination sends no POST, even
+on retry. A complete copy keeps the original split.
+The same checks cover a reset dated one or two milliseconds before
+or after the first charge. A repeat reports five cache reads at the
+first charge's timestamp. The intact journal still records five.
+Copying only the repeat cannot raise that count to ten.
+For a reset from 22/2 to 11/1 at the first 11/1's timestamp, copy both
+the reset step and its repeat one millisecond later. The repeat supplies
+five cache reads. Ambiguous ownership must stop the first write and any
+retry without changing the ledger. A complete copy keeps five reads.
+Omit the cache field from the two-snapshot copy and add the final report
+as a third file. All six file orders refuse the ambiguous report, including
+on reversed retries. Consistent explicit zeros allow three charges once.
+After rotation, the remaining
+tail cannot repeat a guarded charge. After appending a third or fifth
+call to a mixed journal, the ledger keeps 36 or 60 tokens respectively.
+The November 3 call and
+November 5 checkpoint produce a single simulated ten-token charge in either
+order, including the excluded 25-hour endpoint and one millisecond later.
+A zero after both records keeps them in the same interval. A zero
+between the checkpoint and the later call or at that call's timestamp
+leaves two independent ten-token charges.
+When a continuous journal proves a reset before midnight, equal totals
+on either side remain two ten-token charges in either reporting order.
+Across files, a shared (11,1) after a reset from (22,2) lets the second
+file advance to (22,2). Both date orders retain 48 tokens in three charges.
+If the second file instead resets to zero before returning to (22,2),
+both orders retain three charges totaling 60 tokens.
+For two files sharing (11,1) in (22,2) → (11,1) → (4,1) → (22,2),
+all four charges survive even at one timestamp. A retry skips all four.
+With per-call records in the same directory, one reset retains 48 tokens
+and two retain 60. A rotated tail alone cannot add another charge.
+When a file resumes at the ordinary (22,2) checkpoint and resets to
+(11,1) or (4,1), rotation keeps the ledger at 36 or 29 tokens respectively.
+A neighboring copy leaves the independent thread's 36 tokens readable.
+When the second file starts at (33,3) and resets to (22,2) the next
+day, both reporting orders retain 60 tokens across the two dates.
+[Verification and remaining work](implementation-and-deployment.md).
+
+同一线程的末条副本不再使 24 个 token 翻倍。独立线程另计 24 个。
+后续确认的重置仍保留四笔共 84 个 token。累计从 (22,2) 降到 (11,1) 后回到 (22,2)，
+即使重置两侧在同一毫秒各重复了一次终值，
+无论中间是否显式归零，都保留三笔共 48 个 token。长日志消失后，末条副本也不能重复写入带防重标签的账目。
+两份日志在重置前共享重复的 (22,2) 快照时，仍保留 48 个 token，反序重试跳过三笔。
+如果第二份日志在重置前先增加到 (33,3)，账本保留四笔共 60 个 token，重试跳过四笔。
+只有 (33,3) → (11,1) → (22,2) 和 (22,2) → (33,3) 两个片段时，无法确定首笔，
+不发出 POST。连续日志从 (33,3) 开始时计 72 个 token，从 (22,2) 开始时计 60 个，
+反序重试均跳过四笔。
+末条 (33,3) 重复且时间相差 1 毫秒时，总量不变。在 (22,2) 与 (33,3) 之间再插入
+(25,3) 时，两种总量各分为五笔。两份连续日志顺序相反时，小票排除争议首笔，零写入。
+在 (11,1) 处再拆分首段，三份文件的六种排列均拒绝写入。连续日志证明顺序后分别
+计入 72 或 60 个 token，反序重试跳过四笔。
+连续重置两次时，四个片段的 24 种排列都需要起点证据。连续日志从 (22,2) 开始时
+计入 108 个 token，从 (44,4) 开始时计入 132 个。反序重试跳过五笔。两份连续
+日志互相矛盾时零写入。
+重置和增量交替时，(33,3) → (22,2) → (44,4) 和 (44,4) → (11,1) → (33,3)
+可以对应 120 或 132 个 token。无论分成两份还是四份日志，只有一种明确顺序时
+才允许写入。证据缺失或互相矛盾时零写入。
+同一毫秒内重置前后各有一段 (11,1) → (22,2) 时，保留四笔共 48 个 token。
+末条副本不增加费用，独立线程另计 84 个。若短文件从重置前的 (22,2) 开始，
+顺序不明时拒绝写入，连续日志证明还有更早的起点时计入五笔共 72 个 token。
+(11,1) → (22,2) → (11,1) → 归零 → (11,1) 共四笔 48 个 token。加入从第二条
+开始的截短副本后，顺序有歧义，刷新不发出 POST，账本仍为 48 个。连续日志证明
+另有更早的 (22,2) 起点时只新增一笔，重试跳过全部五笔。
+(11,1) → (22,2) → 归零 → (22,2) 中，归零时间前后偏移 1 毫秒均保留 48 个 token。
+完整日志、末条副本和缺首条的副本按六种顺序读取，归属有歧义时都不发出 POST。
+连续日志能证明还有一次重置时，才允许再计 24 个 token。
+(22,2) 在第 0、1、0 毫秒各出现一次，再增加到 (33,3)，加末条副本仍计 36 个 token。
+若另一个文件从第 1 毫秒的观察开始并形成循环，空账本和重试均不写入。三份文件
+跨午夜形成循环时只排除争议线程。
+日志依次记录 (22,2)、(11,1)、(22,2)，中间一笔相差 1 毫秒且落在午夜另一侧。
+两次同额累计所在日计 36 个 token，另一日计 12 个。拆成共享重置步骤的两份
+文件、加入末条副本、反序重试，计量均不变。
+同一毫秒依次出现 (11,1)、(22,2)、(11,1)，仅末条报告缓存读取 5，计普通输入
+28、缓存读取 5、输出 3。单独的末条副本不得给首笔补入缓存。归属有歧义时
+首次刷新和重试均不发出 POST，完整副本保持原计价分项。
+重置时间比首笔早或晚 1 至 2 毫秒，后续重复快照在首笔时间报告缓存读取 5。
+完整日志仍只计 5，单独复制末条后不得增至 10。
+首笔为 11/1，累计从 22/2 重置为同一毫秒的 11/1。再过 1 毫秒补报 5 个缓存
+读取。若同时复制重置和补报两条，归属不明时首刷和重试都应拒绝写入，账本
+保持原样。复制完整日志仍计 5 个缓存读取。
+从末两条副本中去掉缓存字段，再用第三份文件单独提供末条补报。六种文件顺序
+及反序重试均拒绝有歧义的补报。各份记录明确报告零且一致时，三笔用量各计一次。
+混合日志追加第三次或第五次调用并轮换后，账本分别保留 36 或 60 个 token。
+11 月 3 日调用与 11 月 5 日累计按两个顺序模拟入账，在 25 小时端点和再晚 1 毫秒时均只计 10 个。
+两条记录之后才归零时仍只计一笔。累计与后续调用之间归零或恰在调用时归零，保留两笔各 10 个 token。
+连续日志证明午夜前发生重置时，两侧相同终值按两种顺序均保留两笔各 10 个 token。
+累计 (22,2) 重置后，两份日志共享 (11,1)，第二份续写到 (22,2)，正反序均保留三笔共 48 个 token。
+如果第二份先归零再回到 (22,2)，正反序均保留三笔共 60 个 token。
+两份文件在 (22,2) → (11,1) → (4,1) → (22,2) 中共享 (11,1) 时，即便时间相同，
+也保留四笔共 60 个 token，重试跳过全部四笔。
+同目录有逐调用记录时，一次重置保留 48 个 token，两次保留 60 个。轮换后仅剩末条也不能再次入账。
+从普通累计 (22,2) 续写后重置到 (11,1) 或 (4,1)，轮换后账本分别保持 36 或 29 个 token。
+邻日存在副本时，独立线程的 36 个 token 仍能读回。第二份文件从 (33,3) 续写，
+次日重置到 (22,2)，正反序报账均保留两天共 60 个 token。
+工单保持开放。[验证与待办](implementation-and-deployment-zh.md)。
+
 ## Narrowing a protected ACP export
 
 Refs #68 and #228 · SA-OBS-02 · 2027-01-01 PST · Codex · Open.

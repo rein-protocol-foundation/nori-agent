@@ -162,8 +162,251 @@ output. A missing side, conflicting total or impossible subset leaves coverage
 incomplete, excludes the row from known charges and stops refresh before any
 write. A broken cumulative checkpoint cannot serve as the next delta's baseline.
 
-For cumulative-only Codex records the request ID follows the primary input and
-output transition. Adding optional reasoning or cache counters cannot create
+A cumulative Codex journal can start with a copy of the last snapshot
+in a longer journal. The optional `origins` entries carry a transition
+ID, its implicit-zero ID when applicable, and an opaque provider and
+model tag. Identical IDs mark a confirmed reset. Even a repeated
+nonzero snapshot with no new tokens can identify a truncated copy.
+Include the preceding advancing checkpoint in the identity of an
+unchanged nonzero observation. This keeps equal repeats on opposite sides
+of a reset separate even at one timestamp. The first advance keeps its
+original ID. When a reset repeats an entire sequence at the same clock,
+number later occurrences of each identical positive transition within
+that journal. Copies start their own count so a complete copy adds no
+charge. A truncated journal can number identical resets differently.
+If its initial total also appears as an increment, check its position
+against every matching reset in the same thread, turn and millisecond.
+Use the original turn for this comparison. A copy may lack the explicit
+zero that gave another copy a local interval. Different import orders
+must produce the same result. Conflicting turn assignments invalidate
+the affected step. When the start is itself a reset, use the enclosing
+journal's evidence.
+Refuse the refresh if the reset counts leave the initial charge ambiguous.
+Keep the subset counters each file actually reported at the endpoint.
+If two advances reach the same input and output in the same thread,
+turn and millisecond, a copy's local occurrence number cannot identify
+which advance owns a missing cache or reasoning count. Exclude disputed
+usage and refuse the refresh if merging copies would fill such a gap.
+Identical copies still count once.
+A repeat can share a timestamp with an earlier charge even if its own
+increment has a different timestamp. Match each observation at its
+recorded time and follow its physical predecessor to identify the charge.
+One repeat on the same receipt day can complete the subset counts of
+that increment. A neighboring repeat only constrains the interval.
+Bind a same-day report to its increment within each file before comparing
+copies. If a shortened file would assign that report to an earlier
+increment across a reset, refuse the refresh.
+When a standalone snapshot matches several physical observations, check
+its subset counts against every candidate before folding the copy. A
+missing field and an explicit zero differ. Changing file order must not
+select which charge receives a late report.
+When a file resumes at a repeated total, trace that observation to the
+preceding increment before comparing it with later totals after a reset.
+Follow the same predecessor through any ordinary increments between
+the shared observation and the reset, including opaque ledger links.
+Several files can form a loop when one file starts at another's last
+total. Trace the reset through all shared physical steps, even when
+the reset and the later increase are in different files. If more than
+one order fits and the orders imply different initial charges, refuse
+the refresh unless a continuous journal establishes the starting point.
+For successive resets, compare each proposed start with the start of
+the entire observed chain. A later reset alone cannot settle an earlier
+choice between two possible copies.
+Before removing copies, check the reset links, increments and proposed
+matches together. If they form a cycle, exclude the disputed starts and
+the steps that depend on the cycle. Refuse the refresh even when each
+fragment on its own has valid counters. This also applies when no reset
+was observed. Repeated totals in two or more files can identify each
+other as copies. Check neighboring observations before folding any
+rows so a cycle cannot erase every candidate for the initial charge.
+If the clock crosses midnight and back during a reset, follow the
+verified order of the checkpoints, including a shared step between
+files. A neighboring reset can separate two equal totals on this day.
+Its own usage stays on its recorded date.
+An unchanged closing snapshot identifies its last advance. It cannot
+prove that an earlier increment in another file came before the reset.
+Trace the observed steps after the reset before removing any copies.
+If two histories imply different first charges, exclude both and refuse
+the refresh.
+If a separate export has already merged that increment and the combined
+history places the reset after its own successor, refuse the refresh.
+If copies of that repeat disagree, check the last advancing step in the
+same sequence even when the repeat belongs to a later turn. Exclude the
+disputed usage and refuse the refresh.
+Match the thread, turn, timestamp and both primary
+endpoint counts. Check provider, model and optional endpoint evidence
+before counting the longer journal's increment once. A leading zero alone
+does not establish a reset. Distinct threads and confirmed resets retain
+their own charges. Physical transition IDs stay in the export.
+The optional fourth element of an origin is a rejection tag for the
+thread and cumulative primary counts. An optional fifth element gives
+the checkpoint time in epoch milliseconds within the exported interval.
+For a confirmed reset the optional sixth element gives the start of the
+interval in which the new sequence could have begun. Use the first zero
+after nonzero usage or, for a direct decrease, the preceding observation.
+Never expose a reset outside the export or substitute the receipt start.
+Those counts span turns. If a prefix
+and an apparent first step share an endpoint but the observation proving
+the copy is missing, refuse ambiguous usage. A confirmed reset remains
+independent. Optional `resetPairs` link the initial physical step to the
+first advancing step after a reset observed in the same journal. A copy
+can continue from that exact step. Before removing a suspected copy or
+comparing equal totals, follow the verified chain across consecutive
+resets, even when the clocks coincide. Apply this check before comparing
+per-call totals with the increments in a mixed journal. When a file starts at a copied total, keep its
+historical keys attached to the surviving step and trace the reset back
+to the last advancing step, even through repeated totals. Preserve the
+verified initial step in the export if the local start disappears.
+Rebuild cross-file
+relationships on each import from the original evidence. A matching amount or turn
+alone cannot establish a reset. The optional `repeats` list
+pairs a repeated step with packed older five-counter keys. Resolve these
+only after all roots have supplied their reset evidence.
+
+New cumulative-only ledger IDs use `nori-usage:g1.` and the unpadded
+base64url encoding of the original 32-byte ID plus a 12-byte rejection
+tag. Keep the physical ID for receipts and use the exact stored ID for
+retries, including older entries. Per-call IDs stay identical whether
+or not a cumulative journal is present. Mixed charges and confirmed reset
+sequences can carry `:acp-end-` and the 24 hex digits of the endpoint tag
+on the native reported agent label. When known, append a dot and the
+signed offset in milliseconds from the reported row to the earliest
+observation of its endpoint. A final `.r` marks a proven reset. In that
+case the offset identifies the earliest of the reset boundary and the
+observations through this step, including any repeated snapshots.
+A timestamp inside that interval cannot prove an independent charge.
+When a repeat and a confirmed reset end at the same instant in separate
+journals, preserve the distinct transition preceding the repeat.
+A mixed charge also carries `:acp-step-` and the full 64 hex digits of
+the terminal transition ID immediately before `:acp-end-`. If calls
+disappear but their cumulative history remains, refuse a new charge for
+that transition even when it has a predecessor or follows a reset.
+An older 24-digit prefix can only veto a write.
+
+For each confirmed reset, the optional `ledgerResets` list pairs the digest
+of the first advancing step after the reset with the digest of the last
+advancing step before it. Follow these pairs and ordinary predecessor links
+across files only where the exact physical step matches. A neighboring
+charge is exempt from the equal-total check only if the path to the
+initial step crosses at least one confirmed reset. A missing link, branch,
+cycle or disagreement about a reset cannot establish independence. Other
+charges still count against that check. These links never establish a
+price or credit a row.
+Native agent groupings can therefore split by endpoint and offset. The
+daily receipt always uses the original agent label. No raw thread or
+response ID is included.
+
+For an appended mixed journal, use the complete set of calls validated
+against its checkpoint sequence. Each new charge carries that sequence's
+terminal tag, even when the first two calls already have ledger entries.
+Only the historical-key ambiguity check uses a two-call sample. Prefer a
+confirmed successor to its predecessor when timestamps disagree.
+Record journal order before filtering copied checkpoints. If a copy
+precedes a reset, trace the copy through any repeated snapshots to the
+original increment. Preserve that ordering without adding the copied total.
+
+A matching tag alone cannot establish ownership or pricing. If a longer
+log disappears, an apparent first step at the same cumulative counts
+cannot establish an independent charge by its timestamp alone. A repeat
+may be backdated and arrive after the original charge. A later scan can
+prove that the first step preceded a reset if the charged ID, endpoint
+tag and accounting all match. Without that physical link, a separate
+observation must strictly precede the earliest verified reset boundary.
+Apply this rule both across roots and on retries. Keep the ledger intact.
+Older entries or call-only writes without this evidence
+cannot establish that link once the matching IDs disappear. Keep a reader
+that recognizes tagged IDs when rolling back after the first such write.
+
+同一线程、轮次、时间及输入输出终值相同的累计快照，可能是长日志的末条副本。
+可选字段 `origins` 保存增量标识、适用时的零起点标识和供应商与模型的匿名标签。
+两个标识相同表示已确认重置。非零累计值重复出现时，即使没有新增用量，也要核对截断副本。
+对非零累计值的零增量观察，标识中加入前一次实际增量的标识。即使时间戳相同，也能区分
+重置两侧的重复快照。首次实际增量沿用原标识。重置后若在同一毫秒再次出现完全相同
+的增量序列，按该增量在单份日志内的出现次数区分后续记录。各副本独立计数，完整
+副本不会增加费用。截短日志中相同重置的序号可能错位。若短文件的首个累计值也对应
+其他文件中的增量，核对该起点与同一线程、轮次、毫秒内每次同值重置的先后关系。
+比较时使用原始轮次。副本可能缺少另一份日志划分区间所用的归零记录，读取顺序
+不应影响结果。若原始轮次互相矛盾，排除该步骤。起点本身也是重置时，使用包含
+该起点的更完整日志核对。归属不明时拒绝刷新。
+保留每份日志在累计端点实际报告的分项。若同一线程、轮次、毫秒内两次增量达到
+相同的输入输出总量，不能只凭副本内的序号判断缺少的缓存或推理计数归哪一次。
+此时若合并副本会补入缺失分项，排除争议用量并拒绝刷新。相同副本仍只计一次。
+重复快照的时间可能与较早一笔费用相同，却与本次增量不同。按每次观察的
+记录时间匹配，再沿日志前驱核对实际归属。同一账期日内，一次重复快照就能
+补全对应增量的分项。邻日重复快照只用于约束区间。
+先在各文件内把同日补报关联到对应增量，再核对副本。若截短文件把同一份补报
+关联到重置前的另一笔增量，拒绝刷新。
+独立快照能匹配多次观察时，合并前逐一核对各候选的分项。字段缺失与明确报告零
+含义不同，不能由文件读取顺序决定哪一笔获得补报。
+若另一份日志从重复快照续写，先回溯到前一次实际增量，再与重置后的终值核对。
+若续写后先产生普通增量再重置，也要沿普通增量和账本中的匿名关联回溯到同一前驱。
+多份日志首尾相接时可能形成循环。即使重置和后续增量分属不同文件，也要沿共享的
+实际步骤追溯重置。如果多种顺序都成立却会计入不同的重置前首笔，必须由连续日志
+证明起点，否则拒绝刷新。
+连续重置时，要把每个推测的起点与整段实测历史的起点核对。后一次重置本身不能
+消除前一次重置中哪条是副本的歧义。
+删除副本前，一并核对重置关系、实际增量与拟合并的副本。若这些关联构成循环，
+排除有争议的起点和依赖该循环的步骤。即使单独看每份日志的计数都有效，也要拒绝刷新。
+没有重置时也要检查循环。多份文件中的重复累计可能互相指认为副本。合并前一并核对
+邻日观察，避免所有候选首笔都被删除。
+若重置时的时间戳跨过午夜又退回，按已核实的日志顺序判断，可通过文件间
+共享的步骤衔接。邻日重置可以证明当日两次相同累计各自独立，重置步骤的用量
+仍归记录所在日期。
+重复末条只能指向上一次实际增量，不能证明另一文件中更早的增量发生在重置前。
+删除副本前，先沿重置后实际记录的步骤核对顺序。若两份历史各自证明的首笔不同，
+则排除两笔并拒绝刷新。
+若单独导出时已经合并了该增量，合并历史后又发现重置指向自身后续的增量，则拒绝刷新。
+重复快照的副本有冲突时，即使轮次已经改变，也要核对同一序列中最近的非零增量，
+排除争议用量并拒绝刷新。
+核对供应商、模型及分项后只计长日志中的一次增量。开头的零值本身不能证明重置。
+独立线程和真实重置分别计量。导出保留增量标识。`origins` 第四项可带终值防重标签，
+第五项可记录导出区间内的快照时间，单位为自 Unix 纪元起的毫秒数。
+已确认重置的第六项可记录新序列可能开始的最早时间。显式归零取非零用量后的
+首次归零时间，直接下降则取前一项观察时间。区间外的重置时间不导出，也不以
+导出起点代替。
+`resetPairs` 可记录同一日志的首个增量和确认重置后的首个非零增量的标识。
+其他副本从同一步骤续写时，先沿实际前后关系核对连续重置，再去重并比较终值。
+混合日志也要先完成这一步，再核对逐调用合计与累计增量。
+文件以副本开头时，旧账本键随实际步骤保留。跨过重复终值追溯到重置前最后一次增量。
+若合并后不再保留本文件的首条副本，导出中保留已核实的原始起点。
+每次导入都从原始证据重新核对跨文件关系。即使时间和累计量相同，也保留重置前的
+独立用量。仅计数或轮次相同不能证明重置。
+`repeats` 保存重复步骤与旧五计数键，汇总各根重置证据后再核对。
+`allocations` 可在第三项按严格递增顺序记录从零开始的步骤下标，表示同一日志、同一组
+调用中后面还有非零增量。时间倒序时按日志顺序确定终值，重置前的计数不参与下一步相减。
+若混合日志已经包含重置步骤，只核对其独立副本的终值和旧账本键，不再单独计价。
+
+累计计数跨轮次延续，终值标签按线程及累计输入、输出生成。日志轮换后，前缀与单独的
+起始快照终值相同但缺少证明副本的中间记录时，拒绝有歧义的写入。纯累计新账本键在
+`nori-usage:g1.` 后用 base64url 编码完整 32 字节标识与 12 字节防重标签。逐调用记录
+始终沿用原请求标识。混合日志和已确认重置的序列可在原生 agent 名称后附加
+`:acp-end-`、24 位十六进制标签和时间差。时间差以点号分隔，单位为毫秒，
+取该终值最早观察时间减去入账时间。末尾的 `.r` 表示已确认重置，此时时间差采用
+重置边界与后续各步的最早时间，包含重复快照。落在该区间内的时间无法证明用量独立。
+不同日志的重复快照和明确重置终值恰好同时出现时，保留重复快照之前的独立增量。
+混合记录还在 `:acp-end-` 之前保留 `:acp-step-` 和末次增量标识的全部 64 位十六进制字符。
+调用记录消失、累计记录仍在时，即使该增量有前驱或位于重置后，也拒绝再次入账。
+旧版 24 位前缀只能阻止写入。可选字段 `ledgerResets` 依次保存重置后首个非零增量
+和重置前最后一个非零增量的标识摘要。跨文件核对时，只有完全相同的步骤才能接续。
+沿重置和普通增量的前驱回溯到首步，途中至少有一次已确认的重置，才能证明邻日账目独立。
+缺失关联、分叉、循环或重置证据矛盾都不能证明独立。只有通过核验的后续增量可从同终值检查中排除，
+其余同终值账目仍需核验。不能据此认领账目或推算价格。
+原生账本按 agent
+统计时可能分组。日报仍使用原名称，不含线程或响应原文。
+
+混合日志追加调用后，按已核对的完整调用集合，为每笔新账保留相应序列的终值标签。
+即使前两笔已经入账，也要检查后续调用。只在判断旧键是否有歧义时取两个候选。
+时间戳与已确认的先后关系不一致时，以累计序列为准。
+过滤累计副本前先记录文件内的顺序。若副本之后发生重置，沿重复快照追溯到原始增量，
+保留该增量与重置的先后关系，不再计入副本的累计值。
+
+重试沿用账本原键。标签仅可阻止重计，不能认领金额。重复快照的时间戳可能早于
+首次入账的增量。新读到的完整日志可证明首步发生在重置前，但须核对已入账标识、
+终值标签和计价字段。没有直接关联时，独立观察必须严格早于已确认的最早重置边界。
+跨根读取和重试都遵循此规则，不改写账本。旧账和仅含调用的写入没有该标签，
+若匹配键丢失，无法恢复该关联。首次写入新标识后，回退时须保留能识别该格式的读取逻辑。
+
+Adding optional reasoning or cache counters cannot create
 another charge. A protected version-one export may include `checkpointKeys`,
 a bounded list of pairs of old and current opaque IDs for these rows. The
 reader accepts older exports without this field. It reuses a reported old ID
@@ -224,6 +467,25 @@ A copy that stops before
 the reset follows the matching physical step in the longer copy. Ledger
 identities retain the original turn. Without a verified boundary, a late
 response must still be checked against the earlier checkpoint.
+
+Magpie queries whole calendar dates in UTC. Outside the 25-hour window,
+but within those dates, each optional `ledgerGuards` entry carries an
+opaque turn, the opposite record type, 12-byte prefixes of candidate
+ledger IDs and the observation's 27 opaque time blocks. Use the same
+half-open reset intervals across roots for these entries and for daily
+rows. Cover the extra parts of each queried date in separate blocks.
+A guard hit blocks refresh. It supplies no counters, timestamp, credit
+or pricing evidence.
+For a continuation outside the window, optional `ledgerLinks` pairs
+carry separate digests of the full step and predecessor IDs. These
+digests expose neither native request keys nor times or quantities.
+
+Magpie 按 UTC 自然日查询。超出前后 25 小时但仍在查询日期内的记录，通过
+可选的 `ledgerGuards` 提供匿名轮次、对应记录类型、账本标识的 12 字节前缀和
+该次观察的 27 个匿名时间块。查询日期超出窗口的部分单独分块，与日内记录按同一套
+左闭右开的重置区间跨根核对。命中只会阻止写入，不能提供计数、时间戳、抵扣或价格依据。
+窗口外的续写关联可用 `ledgerLinks` 保存，分别对本步和前驱的完整标识取专用摘要，
+不导出原生请求键、时间或计数。
 
 The optional `priorGroups` field groups legacy IDs by neighboring step.
 Readers also accept groups keyed by neighboring turn. For a delayed
@@ -372,8 +634,14 @@ interleaved copies must also agree on intermediate checkpoints. The reader
 combines the endpoints across copies and checks that the resulting increments
 can satisfy the per-turn counts together. Across midnight, contributions
 from earlier turns also reduce the allowance for the selected day.
-Optional `allocations` tie each set of increments to its response IDs. A
-longer copy may add responses and increments together. Conflicting assignments
+Optional `allocations` tie each set of increments to its response IDs.
+The optional third field lists zero-based step indices in strictly
+increasing order. Each listed step has a later nonzero increment in
+the same journal and allocation. This preserves physical order when
+a counter decreases and timestamps run backwards. It never carries a
+numerical baseline across a reset. A standalone copy of the reset step
+retains its endpoint constraints and old ledger keys even when the mixed
+allocation already accounts for its usage. A longer copy may add responses and increments together. Conflicting assignments
 block refresh. For a closed interval spanning a receipt boundary, `boundaries`
 preserves the connected intervals and the contribution each participating
 turn can make to each interval. A turn cannot reuse the same allowance

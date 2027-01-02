@@ -1,5 +1,478 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #68 and #228 · SA-OBS-02 · 2027-01-02 PST · Codex · [ACP duplicate charges](acceptance-evidence.md#acp-checkpoint-copies-and-ledger-dates).
+Open. Node 24.16.0, zsh, local synthetic journals and simulated ledger.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/{cmo-*,daily-agent-receipt*,nori-usage-*,bailian-receipt-pricing-native,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+On `250729f1`, 12 of 66 dispatch controls double-counted a final snapshot
+and eight missed the earlier call's ledger guard. All 66 passed after the fix.
+An initial combined export retained an obsolete window for a removed copy.
+Eight existing reset controls also caught a false rejection. Rebuild the
+endpoint inventory and align resets across the ledger dates before checking
+rejection tags. The 144 new checks cover file and date order, equal increments,
+explicit zero, contradictory subsets, historical IDs and restart. The wider
+suite passed 5,574 with three skips (two opt-in native checks and Linux UIDs).
+No live acceptance, replay or deployment. Keep the separate early rejection
+of independent neighboring calls and invalid whole-file control below open.
+Use matching readers and exporters. Preserve support for tagged IDs on rollback.
+Leave the append-only ledger intact.
+
+Independent review blocked `bc6e7b67` on two controls. A mixed journal
+dropped a model conflict, and a repeated (22,2) snapshot could add another
+24 tokens after restart. Forty of 96 new comparisons failed initially.
+The reader now checks each checkpoint's provider and model independently
+of the billing row and retains repeated endpoints. Another 24 cases check
+the next increment and both modern and historical ledger keys. All 120
+passed. The wider suite passed 5,694 with the same three skips.
+
+Independent review blocked `310f88d1` on reset collisions and a lone
+repeated snapshot after log rotation. Of 128 new controls, 88 failed before
+the fix. Defer alias checks until reset evidence is available. Preserve
+the physical ID and a rejection tag in new checkpoint-backed ledger keys.
+All 128 passed, along with 16 additional retry and separate-thread checks.
+The wider suite passed 5,838 with the same three skips. The opt-in native
+test now verifies a guarded ID across a synthetic Magpie restart in CI.
+No local native run. Unmatched pre-upgrade rows lack the new tag if all
+matching evidence is lost.
+
+Independent review blocked `61a19eff` on a rotated prefix plus a repeated
+endpoint and concurrent call-only and mixed refreshes. Initially 48 of
+72 failed. A further 16 empty-ledger cases and four of eight prefix-order
+checks also failed. Check cumulative endpoints across turns, including
+charges already matched to the prefix. Keep the response ID stable during
+concurrent refreshes. Only the native mixed agent label carries the extra
+tag, so native groupings can split while Nori's receipt stays unchanged.
+All 96 controls and 66 dispatch probes passed. The wider suite passed
+5,934 with the same three skips. Native mixed-label persistence and
+restart checks run in CI. A call-only first write cannot supply a
+checkpoint tag after the fact.
+
+Independent review blocked `24e2083c` when a response arrived 1 ms
+after its cumulative endpoint. Before the fix 32 of 64 clock comparisons
+double-counted a lone final copy after rotation. Carry the checkpoint
+time inside the protected interval and store the signed offset on the
+mixed charge. Keep the call's timestamp and request ID. All 64 passed,
+as did four independent reset cases, four protected import controls and
+66 dispatch checks. The wider suite passed 6,006 with the same three
+skips. The opt-in native test checks a negative offset after restart.
+
+Independent review blocked `0739dcee` when an appended third call could
+leave its terminal checkpoint unguarded. All 96 new rotation tests failed
+initially. A further eight of 24 clock controls caught a predecessor with
+a later timestamp. Use all validated calls for the terminal guard and
+prefer physical succession over timestamps. The two-candidate limit still
+bounds ambiguity checks on old keys. All 120 and the 66 dispatch checks
+passed. The wider suite passed 6,126 with the same three skips.
+
+Independent review blocked `87e2565d` when a repeated snapshot preceded
+its physical increment by 1 ms on the clock. Initially 64 of 128 rotation
+cases failed. Keeping the earliest visible observation still missed all
+16 late repeats. Requiring reset evidence only on the first increment
+then rejected 16 legitimate earlier totals. Keep the earliest observed
+clock along an unambiguous reset sequence and mark those native labels
+with `.r`. The receipt label and request ID remain unchanged. Native
+agent groupings can split for cumulative reset sequences too. Another
+32 controls cover independent resets and their repeated snapshots.
+All 192 and 66 dispatch controls passed. The wider suite passed 6,318
+with the same three skips. CI exercises reset metadata after restart.
+
+Independent review blocked `0d30dff9` when a backdated repeat arrived
+after a confirmed reset was already charged. Of 128 new controls, 96
+failed before the fix. Using midnight for a hidden reset then failed 12
+of 16 overnight checks. Preserve the first explicit zero or the previous
+sample on a direct decrease. Omit private reset times. In the earlier
+clock control the apparent independent step fell after zero. Keep that
+sample as a rejection case and accept the control 1 ms before zero.
+A repeat sharing its endpoint with a distinct reset still preserves its
+preceding increment. All 149 new checks, including five export validation
+cases, and the 66 dispatch controls passed. The wider suite passed 6,467
+with the same three skips. CI checks the new native offset after restart.
+
+Independent review blocked `a6f16a74` after a direct decrease. The
+second snapshot arrived 1 ms earlier by clock than the first, and its
+repeated copy charged another 12 tokens after rotation. Of 192 controls,
+52 recharged and 48 refused the initial mixed allocation when a separate
+root copied the reset itself. The latter also failed on `250729f1`.
+Preserve observed journal order separately from the numerical baseline.
+A reset copy with the same physical ID keeps its constraints and old keys
+while the verified responses own the charge. All 192 controls, 40 conflict
+and ledger cases, six import validation cases and 66 dispatch checks passed.
+The wider suite passed 6,705 with the same three skips.
+
+Independent review blocked `bebb9522` because returning to the initial
+total after a confirmed reset excluded the first charge. All 192 legal
+reset controls initially failed. The first fix still missed 32 cases
+where another file continued from the reset. A further 96 clock collisions
+and 16 split continuations exposed the same ambiguity in suffix selection.
+Record the initial step and observed reset together, then follow the actual
+increments across copies. Of the 96 clock cases, 12 have their only closing
+snapshot before an explicit zero and the corresponding call after it.
+Both the baseline and this reader refuse those 12 without a write.
+The baseline also refuses a separate control with a single call in the
+next turn arriving 1 ms after a reset step duplicated in a separate root.
+All 375 new assertions, including 32 detached repeats and seven protected
+import checks, and the 66 dispatch controls passed. The wider suite
+passed 7,080 with the same three skips.
+
+Independent review blocked `5e72d7c5`. Of 288 new controls, 32 rejected
+the initial step when a longer journal revealed a reset after the first
+refresh. Another 96 rejected an earlier independent step in a second root.
+The baseline accepted 48 representative controls. Use the new physical
+relationship for a matching charge, and otherwise compare with the earliest
+confirmed reset boundary. Of 32 additional clock checks, 16 initially
+allowed a later zero to override the recorded boundary. Another 32 detached
+repeats of the first step after reset passed through without proof. These
+now refuse writes. All 352 new checks and 66 dispatch controls passed.
+The wider suite passed 7,432 with the same three skips.
+
+Independent review blocked `7c017b1f`. Removing the two calls but keeping
+the full cumulative journal and its final copy raised 24 tokens to 48.
+All 144 rotation checks failed before the fix. Mixed charges now retain
+the terminal transition on the native agent label. All 144 checks reject
+the second write, and 16 independent reset controls and 66 dispatch checks
+pass. The wider suite passed 7,592 with the same three skips. The native
+restart test now also removes the calls and retries with both checkpoints.
+CI runs that test. Both readers still double-count an isolated (22,2)
+followed only by a replacement (11,1) to (22,2) prefix ending 1 ms earlier.
+
+Independent review blocked `a62ae784`. A copy of an unchanged endpoint in
+a later turn could disagree on the model or counters without stopping a
+write. Of 144 new comparisons, 104 failed before the fix. Keep the last
+advancing step when inserting repeats and reject its charge on conflict.
+All 120 conflicting copies now refuse refresh before POST and 24 matching
+copies pass retries. Direct reads retain an unrelated thread. A separate
+probe with that thread in the rejected protected file could not recover
+its row in 90 cases. Do not rely on partial recovery from an invalid file.
+All 66 dispatch checks passed. The wider suite passed 7,736 with the
+same three skips.
+
+Independent review blocked `24d3343b` despite passing CI. With a reset
+before midnight, reporting the later date first refused the earlier
+charge in 72 of 192 comparisons. Match the exact pair of physical steps
+across the ledger query dates, including the 25-hour cutoff. Mixed
+charges now carry the full terminal ID. A short prefix cannot prove
+independence. The 192 comparisons now keep both ten-token charges.
+In 80 more controls, 24 initial expectations overlooked a valid clock
+or a restored continuous journal. Start without earlier history to
+isolate the pair check. All 80 and seven protected import checks passed.
+All 66 dispatch checks passed. The wider suite passed 8,015 with the same
+three skips. Recheck the longer native label in CI.
+
+Independent review blocked `95f77338`. With the reset step shared across
+files, 72 of 192 checks refused the earlier receipt. Trace an unambiguous
+continuation back to the reset using full transition identities. Outside
+the private window, transmit only dedicated digests. All 192 checks now
+keep three charges totaling 48 tokens. Another 128 controls test missing
+or changed links, mixed evidence and root order. In two of those controls
+the combined mixed export at 25 hours already failed before ledger lookup
+on `250729f1` and `95f77338`. Those still require refusal with zero POST.
+Ten more checks cover protected link validation. All 330 assertions and
+66 dispatch controls passed. The wider suite passed 8,345 with the same
+three skips.
+
+Independent review blocked `670c0ea7`. Two files sharing (11,1) between
+consecutive resets lost 36 tokens on reverse reporting in 48 of 256 cases.
+Pair the advancing steps on either side of each reset. Trace the exact
+steps across files and require a reset on the path. All 256 cases now
+retain 60 tokens. Another 144 cases cover three files with ordinary
+increments, gaps and turn mismatches. Five additional import checks reject
+reversed or ambiguous links, cycles and incorrect reset evidence. All 66
+dispatch controls passed. The wider suite passed 8,750 with the same
+three skips.
+
+Independent review blocked `1eb9c68e`. In 144 of 192 initial controls,
+two files sharing a reset step lost the first charge or refused refresh.
+Trace the complete reset chain before removing a suspected copy and use
+the same proof when comparing totals. Rebuild those links on import.
+All 192 controls keep four charges totaling 60 tokens, including clocks
+that coincide or differ by one millisecond. Another 96 checks cover six
+file orders, older ledger keys, a previously charged suffix, gaps and
+branches. Ambiguous paths refused refresh before POST. All 66 dispatch
+controls passed. The wider suite passed 9,038 with the same three skips.
+
+Independent review blocked `0b4185e0`. Mixed journals filtered the first
+increment before checking reset evidence. All 32 equal-clock cases failed
+while the 64 one-millisecond controls passed. Defer mixed reconciliation
+until every source has supplied its reset evidence. All 96 controls now
+retain 48 or 60 tokens, skip retries and block an isolated tail after
+rotation. Another 32 reject missing or excessive counts and conflicting
+models or reasoning before POST. A separate in-memory run also passed
+96 controls with any optional tail in another root. All 66 dispatch
+checks passed. The wider suite passed 9,166 with the same three skips.
+
+Independent review blocked `ad8fc05e`. Filtering a shared ordinary
+checkpoint lost the order of a later reset. After rotation 144 of 288
+checks charged the remaining tail again. Recording order first fixed
+those cases. A third file containing a repeat exposed 16 failures in
+96 additional controls. Trace the copied observation back to the
+advancing step across files. All 384 controls now keep 36 or 29 tokens,
+refuse a rotated tail before POST and skip all three charges on retry.
+All 66 dispatch checks passed. The wider suite passed 9,550 with the
+same three skips.
+
+Independent review blocked `693629d6`. A neighboring suffix left a
+dangling historical key. A reset after a copied ordinary increment also
+lost its predecessor when the later date was reported first. Of 224
+controls, 72 failed before the fix. Keep the historical keys on the
+surviving step and follow the last advancing observation through copies.
+Resolve exact reset chains first, which restored 64 equal-clock controls
+that failed during development. All 400 new checks and 66 dispatch
+controls passed. The wider suite passed 9,950 with the same three skips.
+
+One separate export control remains open. Put (22,2) → (33,3) and
+a later (33,3) → next-day (22,2) in separate files in one root. Put
+the two observations of (33,3) together only in another root. Export
+the roots separately. The first export already reports incomplete
+coverage without the connecting file. All 32 daily and wide controls
+still refuse the incomplete input as on `693629d6`. The baseline instead
+accepted four charges where the earlier date should have two. Do not
+override an export's reported failure. The three-root controls with
+each journal exported separately pass.
+
+Independent review blocked `242f6035` for a duplicate charge when a zero
+followed both a call and a checkpoint. On the baseline and that head,
+12 of 108 direct and daily controls charged 20 tokens instead of ten.
+Match the opaque time blocks of ledger-only records to the same reset
+intervals as daily rows. A zero between the two or exactly at the later
+call keeps both charges. Six combined wide controls still refuse the
+first checkpoint as on the baseline, before a ledger comparison.
+All 294 added checks passed, including those refusals and malformed
+guard controls. Use matching exporter and reader versions. Three-field
+guards from earlier development builds lack the block proof and fail
+validation. All 66 dispatch controls passed. The wider suite passed
+10,244 with the same three skips.
+
+Independent review blocked `3a1bb6b3`. Repeats on opposite sides of a
+reset shared a timestamp and counters but followed different increments.
+Of 384 controls, 168 failed. Coalescing observations at the exact time of
+the advance still failed 56 of 128 controls with a one-millisecond delay.
+Include the last advancing checkpoint in the ID of each unchanged nonzero
+observation. Keep the original billable IDs. All 384 now pass with clock
+offsets of −1, 0 and +1 ms, with and without an explicit zero. Both
+cumulative and mixed journals retain three charges totaling 48 tokens.
+Another 288 in-memory conflict controls refused before POST and 288
+rotation controls added no charge. All 66 dispatch checks passed. The
+wider suite passed 10,628 with the same three skips.
+
+Independent review blocked `db105d33`. A shared repeat followed by a
+reset and a return to the original total lost the first 24 tokens in
+96 of 144 controls. Resolve the repeat's predecessor before matching
+post-reset totals. All 456 new checks pass, including historical keys,
+conflicts and reversed retries. In 16 three-file cases an earlier export
+already removed the initial row. The resulting cycle now blocks the
+refresh before POST. Direct reads and joint exports retain 48 tokens.
+Another synthetic control split mixed calls across roots so that one
+root lacked calls for its initial cumulative value. The baseline
+refused 136 of 144. The revised reader still refuses 88 of those cases.
+All 66 dispatch controls passed. The wider suite passed 11,084 with
+the same three skips.
+
+Independent review blocked `ee3621e5`. A file resumed at a repeated
+(22,2) and advanced to (33,3) before resetting. Of 240 controls with a
+one-millisecond offset, 176 rejected valid usage. Resolving all aliases
+on ordinary increments then broke 16 existing same-clock reset controls.
+The reader now follows copies on ordinary and opaque links while excluding
+post-reset increments that could replace the start of their own history.
+The repeated snapshot case keeps four charges totaling 60 tokens.
+Another 360 in-memory controls with three advances passed. When the shared
+step was itself an increment, eight mixed-journal controls still refused
+a call on the other side of an explicit zero. Both `250729f1` and
+`ee3621e5` refused those eight controls as well.
+All 408 new regressions and 66 dispatch controls passed. The wider
+suite passed 11,492 with the same three skips. Scaffold and whitespace
+checks passed. Native persistence remains for CI.
+
+Independent review blocked `510b2a45`. Two fragments could start at
+either (33,3) or (22,2) across a reset. The reader chose 60 tokens even
+when the original journal recorded 72. It now checks which advances
+and resets the same journal or protected export witnessed together.
+Without evidence of the order it excludes both possible first charges
+and refuses the refresh before POST. A continuous journal establishes
+the correct total in either direction. Both retries skip four charges.
+All 288 new cases and 66 dispatch controls passed. The wider suite passed
+11,780 with the same three skips. Scaffold and whitespace checks passed.
+In 24 separate controls an already incomplete export containing both
+ambiguous fragments remained invalid even with another file proving
+the order. Include that evidence before producing the export.
+
+Independent review blocked `7f7454c5`. Repeating (33,3) one millisecond
+after an advance let the reader choose 60 tokens without proving the
+order. Of 192 new controls, 144 initially failed. The reader now follows
+repeats to the last advance before comparing the possible starts. It
+traces observed successors from each reset so a copied fragment cannot
+hide a longer journal's ordering. All 168 contradictory histories refused
+to POST. Six still displayed a disputed amount on partial receipts until
+the reader excluded both possible starts. Another 192 in-memory controls
+with repeats on both ends and two intervening increments passed.
+All 552 new regressions and 66 dispatch controls passed. The wider
+suite passed 12,332 with the same three skips. Scaffold and whitespace
+checks passed. Native persistence remains for CI.
+
+Independent review blocked `7aee554e`. Splitting the reset and its
+successor across files allowed all 96 ambiguous orders to POST. The
+reader now follows shared physical steps across the entire selection.
+It no longer requires both observations in one journal or export.
+All 288 three-file controls passed, including both proven histories.
+Another 384 in-memory checks with four fragments passed.
+
+The first wider run exposed 32 earlier tests that assumed (33,3)
+preceded (44,4). The last (33,3) had the same identity as the first.
+Two continuous journals containing all the supplied fragments proved
+that both 84 and 96 tokens were possible, or 96 and 108 with one more
+advance. Those tests now require zero POSTs for the original fragments,
+then check both amounts and reverse retries with the corresponding
+continuous evidence. All 288 same-directory controls and 66 dispatch
+checks passed. The wider suite passed 12,620 with the same three skips.
+Scaffold and whitespace checks passed. Native persistence remains for CI.
+
+Independent review blocked `0da426ef`. At the second reset, checking
+only the local predecessor lost the ambiguity from the first reset.
+All 96 cases without a proven order posted 108 tokens even though 132
+was also possible. The reader now compares each proposed start with
+the original chain before joining any copies. All 384 four-file cases
+passed, including both proven orders, contradictory histories and
+reverse retries. Another 768 five-file controls passed with either an
+intervening advance or a third reset. All 66 dispatch checks passed.
+The wider suite passed 13,004 with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
+Independent review blocked `faa58965`. With alternating resets and
+increments, tracing either candidate start could lead back to itself.
+Of 416 new checks, 208 initially allowed writes without a consistent
+history. The reader now checks all predecessor edges together before
+dropping a copy. All 416 passed, including confirmed histories worth
+120 or 132 tokens. An additional 1,454 in-memory checks of cycles with
+three to six totals and 416 same-directory controls with explicit zeros
+passed. All 66 dispatch checks passed. The wider suite passed 13,420
+with the same three skips. Scaffold and whitespace checks passed.
+Native persistence remains for CI.
+
+Independent review blocked `538dc339`. Repeating the entire sequence
+(11,1) → (22,2) across a reset in one millisecond lost two charges.
+Of 224 initial cases, 192 failed. Later occurrences of each advancing
+transition now get their own IDs within a journal. Complete copies agree
+on those IDs. A shorter file starting one step before the reset can
+leave the starting amount ambiguous. Eight additional probes exposed
+that case. The reader now refuses it without evidence of the order.
+All 352 new checks and 80 in-memory controls passed. The two runs total
+48 tokens, or 132 with the independent thread. Three runs total 72.
+All 66 dispatch checks passed. The wider suite passed 13,772 with
+the same three skips. Scaffold and whitespace checks passed. Native
+persistence remains for CI.
+
+Independent review blocked `0b4cd411`. A shorter journal could shift
+the occurrence numbers of successive resets and add 24 tokens to an
+existing 48. In the first 288 cases, 96 allowed an ambiguous charge.
+Checking only the preceding edge was insufficient. Compare the distinct
+resets at the same turn, total and timestamp with the resets each
+candidate start precedes. A confirmed earlier start permits the extra
+charge. Otherwise the ambiguous refresh makes no POST. All 352 new
+cases and 66 dispatch checks passed. In 14,039 synthetic direct reads
+of three to six snapshots with a suffix, a final snapshot alone always
+preserved the exact total. Longer suffixes either preserved the total
+or failed closed. The wider suite passed 14,124 with the same three
+skips. Scaffold and whitespace checks passed. Native persistence remains
+for CI.
+
+Independent review blocked `b4e70a35`. A zero timestamped one
+millisecond after the nonzero snapshots could give the same step
+different local interval IDs across roots. A later copy overwrote the
+earlier assignment. Of 216 new checks, 12 failed in the initial or
+reverse order. Reset comparisons now use the underlying turn from the
+daily and enclosing exports. All 216 passed across six orders and four
+read paths. Six more import controls confirmed matching turn assignments
+and rejected contradictions. Another 6,156 skewed-clock comparisons and
+3,015 direct reads with multiple distinct zero timestamps preserved the
+exact amount or refused ambiguous suffixes. All 66 dispatch checks passed.
+The wider suite passed 14,346 with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
+Independent review blocked `d9370b8b`. Without a reset, two journals
+could identify each other's starting observations as copies and charge
+only 12 of 36 tokens. Initially 192 of 256 checks failed. Check proposed
+joins for cycles before dropping rows, including adjacent observations.
+A further 96 checks cover three files and a separate thread across
+midnight. The first run of those checks used the wall clock to read
+synthetic exports, so 36 receipt assertions saw expired files. Using the
+fixture clock for both reads and refreshes confirmed that independent
+charges remain visible. All 352 passed, along with 512 additional
+comparisons, 2,538 enumerated timestamp and suffix cases and all 66
+dispatch checks. The wider suite passed 14,698 with the same three
+skips. Scaffold and whitespace checks passed. Native persistence remains
+for CI.
+
+Independent review blocked `e6401041`. File order showed a reset one
+millisecond across midnight between equal (22,2) totals. All 96 initial
+cases refused the day containing both totals. Following physical reset
+links restored that day. Splitting the file at the reset then exposed 48
+cases where a copy displaced the initial charge, and placing the reset
+just beyond 25 hours exposed 24 more. Protect the initial charge before
+joining copies, using opaque links beyond the context window. The first
+wider run caught an overly permissive fallback when a protected file
+lacked an in-day reset pair. A visible reset still requires its pair.
+All 576 new cases, 504 additional ambiguous-order controls and 66 dispatch
+checks passed. The wider suite passed 15,274 with the same three skips.
+Scaffold and whitespace checks passed. Native persistence remains for CI.
+
+Independent review blocked `f45d0b75`. A final copy after a reset shared
+the first step's local occurrence number. Five cache reads became ten
+even though the total stayed at 36 tokens. Keep each file's original
+subset evidence through endpoint reconciliation. Refuse ambiguous
+completion before writing. Initially 112 of 288 checks failed. All 288
+now pass across cache reads, writes, reasoning, complete copies, distinct
+clocks and retries. Another 288 controls used explicit zero reasoning
+and checked completion at a distinct time. All 66 dispatch checks and
+15,562 wider tests passed with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
+Independent review blocked `d47528eb`. A repeat after a reset could
+share the first charge's time and double its cache count from five to
+ten. Match repeats by time and group them by the advance they describe.
+Of 576 new cases, 240 initially failed. The first fix left 16 failures
+where a selected repeat counted as an outside charge. The baseline
+also refused the distinct-time cache control. Removing the intermediate
+repeat exposed another 432 failures in 576 checks. One same-day repeat
+now supplies the endpoint without needing another copy. All 1,152 cases,
+576 further controls with extra repeats and 66 dispatch checks passed.
+The wider suite passed 16,714 with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
+Independent review blocked `8903431e`. A copy of the last two snapshots
+assigned the same late cache report to charges on both sides of a reset.
+The reader now binds each same-day report to the increment in its own
+file before comparing copies. Initially 288 of 720 new cases failed.
+All 720 passed after the fix, including complete and single-row copies,
+cache reads, writes, reasoning and retries. An extra 720 controls added a
+repeat between the reset and the report. Those and all 66 dispatch checks
+passed. The wider suite passed 17,434 with the same three skips. Scaffold
+and whitespace checks passed. Native persistence remains for CI.
+
+Independent review blocked `fc25b82a`. A sparse two-step copy and an
+isolated final report could leave two possible owners for one subset.
+Three file orders allowed a write and three refused it. Compare all
+candidate endpoints before folding the copy and count the duplicate
+once. The 288 ambiguous cases initially failed on the first refresh or
+its reverse. All 432 new cases now pass, including explicit zeros. Another
+432 checks reversed the clock skew and used matching nonzero controls.
+All passed, as did 144 mixed-journal checks and 66 dispatch controls.
+The wider suite passed 17,866 with the same three skips. Scaffold and
+whitespace checks passed. Native persistence remains for CI.
+
+The reviewer also found that after two (11,1) calls with cumulative
+(11,1) and (22,2), retaining only the **first** snapshot can charge it
+again. This remains open on both the baseline and this branch.
+
+A separate baseline limitation remains. With three calls of (11,1) and
+checkpoints (11,1), (22,2), (22,2), (33,3), putting the last **two**
+snapshots together in a separate fallback root causes an ambiguous
+multi-call allocation. Both `250729f1` and the current reader refuse
+all four read paths. This control is separate from a single final copy.
+
 Refs #68 and #228 · SA-OBS-02 · 2027-01-01 PST · Codex · [Protected ACP export](acceptance-evidence.md#narrowing-a-protected-acp-export).
 Open, offline checks only. Node 24.16.0, existing local dependencies, zsh.
 
