@@ -230,7 +230,9 @@ All selections use one scan. A failed scan or a missing primary counter
 prevents this fallback. At most 32 affected days can be projected per
 export. A daily selection stops refresh when a related call or step from
 the wider interval falls outside its 25-hour lookback or lookahead.
-The reader cannot safely check every ledger key in that case. The normal
+When separate files are narrowed, the reader compares their enclosing
+turn identities and reset boundaries before accepting any restored row.
+Distant identities can only block a write. Their counts never enter the receipt. The normal
 single-day scheduler needs no extra selections.
 
 After checking ownership, freshness and the enclosing interval, the reader

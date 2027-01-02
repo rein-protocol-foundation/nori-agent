@@ -3645,3 +3645,68 @@ for (const reverse of [false, true]) for (const far of [false, true]) {
     });
   }
 }
+
+for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
+  for (const trigger of ['call', 'step', 'both']) for (const offset of [-1, 0]) {
+    const label = 'reverse=' + reverse + ', stepFirst=' + stepFirst + ', trigger=' + trigger + ', offset=' + offset;
+    test('separate wide files retain other turns at the ledger boundary, ' + label, async t => {
+      const last = calendarDayBounds({ date: '2026-11-07' });
+      const at = ms => new Date(ms).toISOString();
+      const edge = Date.parse(bounds.end), tail = Date.parse(last.start);
+      const stepTime = at(tail - 25 * 3600000 - offset - 1);
+      const callTime = at(edge + 25 * 3600000 + offset);
+      const a = checkpointFixture(t, [cumulative(snapshot(8, 2, 0), stepTime)]);
+      const b = checkpointFixture(t, [{ ...record('actual', snapshot(8, 2, 0)), timestamp: callTime }]);
+      if (trigger !== 'step') codexJournal(b.codexRoots[0].root, 'extra.jsonl', { thread: 'first', events: [
+        cumulative(snapshot(4, 1, 0), at(edge - 1000)),
+        { ...record('one', snapshot(4, 1, 0)), timestamp: at(edge + 1000) },
+      ] });
+      if (trigger !== 'call') codexJournal(a.codexRoots[0].root, 'extra.jsonl', { thread: 'last', events: [
+        { ...record('two', snapshot(3, 1, 0)), timestamp: at(tail - 1000) },
+        cumulative(snapshot(3, 1, 0), at(tail + 1000)),
+      ] });
+      const config = await readRoots(t, reverse ? [b, a] : [a, b], true, { start: bounds.start, end: last.end });
+      const { fetchImpl, reported, requests } = nativeService();
+      for (const day of stepFirst ? [bounds, last] : [last, bounds]) {
+        const options = { config, bounds: day, now, fetchImpl };
+        const result = await collectNoriUsageSources({ ...options, readNativePrices: false });
+        if (offset === 0 && (day === bounds ? trigger !== 'step' : trigger !== 'call')) {
+          assert.equal(result.coverage.complete, false);
+          assert.equal(result.rows.some(r => r.in === 8), false);
+          await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+        } else if (reported.size) await assert.rejects(refreshNoriUsage(options), /Conflicting native reported/);
+        else assert.ok((await refreshNoriUsage(options)).refresh.accepted >= 1);
+      }
+      const charged = offset === 0 && trigger === 'both' ? 0 : 1;
+      assert.equal([...reported.values()].filter(row => row.in === 8).length, charged);
+      assert.equal(requests.filter(r => r.method === 'POST').length, charged);
+    });
+  }
+}
+
+for (const resetBeforeCall of [true, false]) for (const reverse of [true, false]) {
+  test('separate guards respect an intervening reset, before=' + resetBeforeCall + ', reverse=' + reverse, async t => {
+    const last = calendarDayBounds({ date: '2026-11-07' });
+    const at = ms => new Date(ms).toISOString();
+    const end = Date.parse(bounds.end), start = Date.parse(last.start);
+    const a = checkpointFixture(t, [
+      cumulative(snapshot(8, 2, 0), at(start - 25 * 3600000 - 1)),
+      cumulative(snapshot(0, 0, 0), at(start + (resetBeforeCall ? 0 : 2 * 3600000))),
+    ]);
+    const b = checkpointFixture(t, [{ ...record('actual', snapshot(8, 2, 0)), timestamp: at(start + 3600000) }]);
+    for (const [root, edge, thread] of [[a, start, 'one'], [b, end, 'two']]) {
+      codexJournal(root.codexRoots[0].root, 'extra.jsonl', { thread, events: [
+        cumulative(snapshot(3, 1, 0), at(edge - 1000)),
+        { ...record(thread, snapshot(3, 1, 0)), timestamp: at(edge + 1000) },
+      ] });
+    }
+    const config = await readRoots(t, reverse ? [b, a] : [a, b], true, { start: bounds.start, end: last.end });
+    const { fetchImpl, reported } = nativeService();
+    for (const day of [last, bounds]) {
+      const refreshing = refreshNoriUsage({ config, bounds: day, now, fetchImpl });
+      if (resetBeforeCall) assert.equal((await refreshing).refresh.accepted, 2);
+      else await assert.rejects(refreshing, /refresh refused/);
+    }
+    assert.equal(reported.size, resetBeforeCall ? 4 : 0);
+  });
+}

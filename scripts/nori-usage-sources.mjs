@@ -2565,6 +2565,54 @@ function unpackConstraints(value) {
   }
 }
 
+// A daily selection can be triggered by an unrelated turn in this file.
+// A different file may still need the omitted rows' identities. Keep a
+// separate, rejection-only inventory so no outer counts enter the receipt.
+function retainDistantKeys(outer, bounds, guards) {
+  const times = new Map();
+  for (const row of outer.rows) {
+    const ms = Date.parse(row.t);
+    if (!isUsageKey(row.rid) || !Number.isFinite(ms)) throw Error();
+    if (ms < bounds.start - 25 * 3600000 || ms >= bounds.end + 25 * 3600000) times.set(row.rid, ms);
+  }
+  unpackConstraints(outer);
+  const opaque = id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id);
+  const { turnKeys = [], sequences = [], endpoints = [] } = outer;
+  if (![turnKeys, sequences, endpoints].every(Array.isArray) || turnKeys.length > MAX_ROWS ||
+      sequences.length > MAX_ROWS || endpoints.length > MAX_ROWS * 3) throw Error();
+  for (const [turn, key, low, high] of sequences) {
+    if (low === null && high === null) continue;
+    if (!opaque(turn) || !opaque(key) || !Number.isSafeInteger(low) || !Number.isSafeInteger(high) || low >= high) throw Error();
+    guards.sequences.push([turn, key, low, high, null, null]);
+  }
+  for (const [step, turn] of endpoints) {
+    if (!opaque(step) || !opaque(turn)) throw Error();
+    guards.endpoints.push([step, turn]);
+  }
+  for (const [turn, kind, id] of turnKeys) {
+    if (!times.has(id) || (kind !== 'call' && kind !== 'step')) continue;
+    if (!opaque(turn)) throw Error();
+    guards.keys.push([turn, kind, id]);
+    guards.selectedTimes.set(id, times.get(id));
+  }
+}
+
+function checkDistantKeys(ranges, turnKeys, identities, reject) {
+  const guards = ranges.guards;
+  if (!guards.keys.length) return;
+  // A reset in the original interval can be beyond the selected day's
+  // lookahead. Align both sides without changing the pricing inventory.
+  const selected = turnKeys.filter(([, kind, id]) =>
+    (kind === 'call' || kind === 'step') && identities.has(id)).map(tuple => [...tuple]);
+  const sequences = [...guards.sequences, ...ranges.sequences];
+  const endpoints = [...guards.endpoints, ...ranges.endpoints.map(([step, turn]) => [step, turn])];
+  assignSequences({ sequences, endpoints, selectedTimes: guards.selectedTimes,
+    contextSteps: [], checkpoints: [], callWindows: [], recoveryWindows: [] },
+    [...guards.keys, ...selected], identities);
+  const opposite = new Set(guards.keys.map(([turn, kind]) => turn + (kind === 'call' ? 'step' : 'call')));
+  for (const [turn, kind, id] of selected) if (opposite.has(turn + kind)) reject(id);
+}
+
 async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys, ranges }) {
   const entry = sourceEntry(source, 'protected-export');
   try {
@@ -2587,7 +2635,10 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
             day.interval.start !== expected.start || day.interval.end !== expected.end ||
             !Array.isArray(day.rows) || day.rows.length > MAX_ROWS) throw Error();
         dates.add(date);
-        if (span.start === bounds.start && span.end === bounds.end) value = day;
+        if (span.start === bounds.start && span.end === bounds.end) {
+          retainDistantKeys(outer, bounds, ranges.guards);
+          value = day;
+        }
       }
       interval = validateBounds(value.interval);
     }
@@ -3162,6 +3213,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
   for (const source of config.profiles ?? []) sources.push(await collectProfile(source, config, interval, accept, seenFiles));
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
+    guards: { sequences: [], endpoints: [], keys: [], selectedTimes: new Map() },
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], selectedTimes: new Map(), callWindows: [] };
   const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
@@ -3209,6 +3261,7 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     const operation = cmo?.byRid.get(rid);
     if (operation) operation.conflict = true;
   }
+  checkDistantKeys(ranges, turnKeys, identities, reject);
   if (projection?.unsafe?.size) {
     // Do not restore a charge if the day cannot see all the ledger
     // identities for this turn. Keep independent known rows visible.

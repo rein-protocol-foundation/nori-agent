@@ -18,7 +18,11 @@ The wider suite then passed 3,132. A second independent review found that
 only one root might see a reset, separating matching records before the
 window check. Twelve of 16 additional cases failed initially. All 16 pass
 after aligning sequences across roots before selecting dates. The wider
-suite passed 3,148 with no failures. Two opt-in native
+suite passed 3,148 with no failures. A third review found that another
+turn could trigger a daily selection and hide a distant ledger key from
+a separate file. Twelve of 24 new checks failed before correction. All 24
+and four reset controls passed with the enclosing keys retained. The
+wider suite passed 3,176 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
