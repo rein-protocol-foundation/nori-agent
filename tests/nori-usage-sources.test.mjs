@@ -4003,3 +4003,41 @@ for (const reverse of [false, true]) for (const before of [false, true]) {
     });
   }
 }
+
+for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
+  for (const reset of ['before', 'between', 'after', 'absent']) {
+    const label = 'reverse=' + reverse + ', stepFirst=' + stepFirst + ', reset=' + reset;
+    test('remote reset proof separates distant daily charges only across the reset, ' + label, async t => {
+      const last = calendarDayBounds({ date: '2026-11-09' });
+      const at = (day, hours) => new Date(Date.parse(day.start) + hours * 3600000).toISOString();
+      const step = cumulative(snapshot(8, 2, 0), at(bounds, 22));
+      const call = { ...record('actual', snapshot(8, 2, 0)), timestamp: at(last, 2) };
+      const copy = [step];
+      if (reset === 'before') copy.unshift(cumulative(snapshot(0, 0, 0), at(bounds, 20)));
+      if (reset === 'between') copy.push(cumulative(snapshot(0, 0, 0), at(bounds, 25)));
+      if (reset === 'after') copy.push(cumulative(snapshot(0, 0, 0), at(last, 3)));
+      const a = checkpointFixture(t, [step, call]), b = checkpointFixture(t, copy);
+      const roots = reverse ? [b, a] : [a, b];
+      const config = await readRoots(t, roots, true, { start: bounds.start, end: last.end });
+      const { fetchImpl, reported, requests } = nativeService();
+      for (const day of stepFirst ? [bounds, last] : [last, bounds]) {
+        const options = { config, bounds: day, now, fetchImpl };
+        if (reset !== 'between') {
+          await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+          continue;
+        }
+        const result = await refreshNoriUsage(options);
+        assert.equal(result.refresh.accepted, 1);
+        assert.deepEqual(result.rows.map(r => [r.in, r.out]), [[8, 2]]);
+        for (const isolated of [false, true]) {
+          const reference = await readRoots(t, roots, isolated, day);
+          const direct = await collectNoriUsageSources({ config: reference, bounds: day, now, readNativePrices: false });
+          assert.equal(direct.coverage.complete, true);
+          assert.deepEqual(direct.rows.map(r => r.rid), result.rows.map(r => r.rid));
+        }
+      }
+      assert.equal(reported.size, reset === 'between' ? 2 : 0);
+      assert.equal(requests.filter(r => r.method === 'POST').length, reported.size);
+    });
+  }
+}

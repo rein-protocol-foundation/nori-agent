@@ -232,10 +232,11 @@ only one date, another file may supply an increment on a neighboring
 date. A zero baseline contributes no charge or ledger key.
 All selections use one scan. A failed scan or a missing primary counter
 prevents this fallback. At most 32 affected days can be projected per
-export. A daily selection stops refresh when a related call or step from
-the wider interval falls outside its 25-hour lookback or lookahead.
-When separate files are narrowed, the reader compares their enclosing
-turn identities and reset boundaries before accepting any restored row.
+export. A daily selection keeps candidate rows until the reader compares
+turn identities and reset boundaries across all files. A call and a step
+separated by a verified reset belong to independent intervals. If they
+remain linked and one falls outside the daily 25-hour lookback or
+lookahead, the reader blocks refresh.
 This includes checkpoints visible only in a different daily selection.
 For a neighbor beyond the enclosing interval, the reader compares missing
 identities and opaque time blocks without exporting the neighbor's time.

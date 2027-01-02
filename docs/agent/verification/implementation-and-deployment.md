@@ -63,7 +63,13 @@ All 128 passed after selecting the affected dates for mixed turns across
 roots. Four earlier tests expected a refusal even after a reset. Direct
 and single-day reads confirmed independent IDs on either side, now
 checked against the wide result. Without the reset, the duplicate remains
-blocked. The wider suite passed 3,724 with no failures. Two opt-in native
+blocked. The wider suite passed 3,724 with no failures.
+The twelfth review found that an exporter could discard both candidates
+before another file supplied the intervening reset. Four of 16 cases
+failed on `410420f0`. All passed after moving that decision to the reader.
+Both file orders and both date orders preserve the direct-read IDs only
+with a reset between charges. Earlier, later and absent resets produced
+zero simulated writes. The wider suite passed 3,740 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

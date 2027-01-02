@@ -3343,11 +3343,6 @@ async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMeta
     if (operation) operation.conflict = true;
   }
   checkDistantKeys(ranges, turnKeys, identities, reject);
-  if (projection?.unsafe?.size) {
-    // Do not restore a charge if the day cannot see all the ledger
-    // identities for this turn. Keep independent known rows visible.
-    for (const rid of projection.unsafe) reject(rid);
-  }
   const blocked = checkLegacyConflicts(ranges.legacyConflicts, turnKeys, identities, reject,
     requireNativePrices || readNativePrices);
   // Derived intervals are local to this selection. The protected reader
@@ -3541,17 +3536,14 @@ function receiptWindow(date) {
   return { start: boundary(noon - 86400000, noon), end: boundary(noon, noon + 86400000) };
 }
 
-// Both inventories have passed assignSequences. This matters when only
-// one root saw the reset. Keep displaced steps via endpoints, and carry
-// stable row IDs because a narrower window can omit the reset itself.
+// Select candidates without deciding whether distant identities conflict.
+// Only the importer sees the reset evidence from all protected files.
 function receiptSelections({ stepTimes, mixedCalls, interval }, endpoints, turnKeys, identities) {
-  const turns = new Map(), days = new Map();
+  const steps = new Map(), days = new Map();
   function selection(date) {
-    if (!days.has(date)) {
-      if (days.size >= MAX_RECEIPT_DAYS + 2) throw Error('Too many daily checkpoint selections');
-      days.set(date, { day: receiptWindow(date), unsafe: new Set() });
-    }
-    return days.get(date);
+    if (days.has(date)) return;
+    if (days.size >= MAX_RECEIPT_DAYS + 2) throw Error('Too many daily checkpoint selections');
+    days.set(date, receiptWindow(date));
   }
   // Other files can supply increments on any day that sees the call.
   // Iterate LA calendar labels so the window also spans short/long days.
@@ -3562,32 +3554,19 @@ function receiptSelections({ stepTimes, mixedCalls, interval }, endpoints, turnK
       selection(new Date(d).toISOString().slice(0, 10));
     }
   }
-  function observe(turn, kind, rid, ms) {
-    if (!Number.isFinite(ms)) return;
-    const span = turns.get(turn) ?? { dates: new Map(), first: ms, last: ms };
-    const date = receiptDate.format(ms);
-    if (!span.dates.has(date)) span.dates.set(date, new Set());
-    span.dates.get(date).add(rid);
-    span.first = Math.min(span.first, ms);
-    span.last = Math.max(span.last, ms);
-    span[kind] = true;
-    turns.set(turn, span);
+  for (const [step, turn] of endpoints) {
+    const ms = stepTimes.get(step);
+    if (!Number.isFinite(ms)) continue;
+    if (!steps.has(turn)) steps.set(turn, new Set());
+    steps.get(turn).add(receiptDate.format(ms));
   }
-  for (const [step, turn] of endpoints) observe(turn, 'step', 'nori-usage:' + step, stepTimes.get(step));
   for (const [turn, kind, rid] of turnKeys) {
     if (kind !== 'call' || !identities.has(rid)) continue;
     const ms = Date.parse(identities.get(rid).row.t);
-    if (mixedCalls.has(rid) || turns.get(turn)?.step) selectVisibleDays(ms);
-    observe(turn, kind, rid, ms);
-  }
-  for (const span of turns.values()) {
-    if (!span.call || !span.step || span.dates.size < 2) continue;
-    for (const [date, ids] of span.dates) {
-      const { day, unsafe } = selection(date);
-      if (span.first < Date.parse(day.start) - 25 * 3600000 || span.last >= Date.parse(day.end) + 25 * 3600000) {
-        for (const id of ids) unsafe.add(id);
-      }
-    }
+    if (mixedCalls.has(rid) || steps.has(turn)) selectVisibleDays(ms);
+    if (!steps.has(turn)) continue;
+    for (const date of steps.get(turn)) selection(date);
+    steps.get(turn).clear();
   }
   return days;
 }
@@ -3611,13 +3590,10 @@ export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, no
   // a call on a different day. Preserve the daily selection and all its
   // ledger guards together. Never concatenate it with the wider rows.
   const receiptDays = [];
-  for (const { day, unsafe } of projection.days.values()) {
+  for (const day of projection.days.values()) {
     if (Date.parse(day.start) < interval.start || Date.parse(day.end) > interval.end) continue;
     if (receiptDays.length >= MAX_RECEIPT_DAYS) throw Error('Too many daily checkpoint selections');
-    const selection = await select(day, { scans: projection.scans, unsafe });
-    // Even a reset or an unlinked fragment can change the projected
-    // turn key. An unverified ledger guard must always stop the write.
-    if (unsafe.size) selection.coverage.complete = selection.coverage.readable = false;
+    const selection = await select(day, { scans: projection.scans });
     receiptDays.push(selection);
   }
   if (receiptDays.length) {
