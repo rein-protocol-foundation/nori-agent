@@ -488,7 +488,7 @@ function journalDeltas(journals) {
   }
   const deltas = [];
   for (const journal of journals) {
-    let previous, spans, predecessor;
+    let previous, spans, predecessor, recoveryAt;
     for (const item of journal) {
       const { evidence } = transitions.get(item.checkpoint);
       const total = checkpointCounters(evidence);
@@ -505,8 +505,13 @@ function journalDeltas(journals) {
         }
       }
       if (!usage || resetsCounters(total, previous)) predecessor = null;
-      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total, predecessor });
-      if (usage && (usage.input_tokens || usage.output_tokens)) predecessor = hash(checkpointIdentity(item));
+      deltas.push({ ...item, order: deltas.length, usage, spans, previous, total, predecessor, recoveryAt });
+      // Repeated snapshots do not spend the restored baseline.
+      if (!usage) recoveryAt = previous === null && total ? Date.parse(item.t) : null;
+      else if (usage.input_tokens || usage.output_tokens) {
+        recoveryAt = null;
+        predecessor = hash(checkpointIdentity(item));
+      }
       spans = { ...spans };
       for (const { field, key } of subsets) {
         if (!usage || total[key] != null) spans[field] = { start: total?.[key], capacity: 0 };
@@ -951,6 +956,14 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           const selected = ms >= bounds.start && ms < bounds.end;
           if (selected) group.relevant = true;
+          if (selected && item.usage && (item.usage.input_tokens || item.usage.output_tokens) &&
+              item.recoveryAt != null && item.recoveryAt < bounds.start &&
+              validIdentity(item.turn) && validIdentity(item.threadId)) {
+            // This step starts from a restored baseline on another day.
+            // Keep the old turn identity for ledger checks across roots.
+            group.resumed = true;
+            rememberTurn(turnKeys, item, 'nori-usage:' + hash(checkpointIdentity(item)), 'resumed');
+          }
           if (!item.p && !item.usage && validIdentity(item.turn) && validIdentity(item.threadId)) {
             // A broken transition has no billable row, but a different root
             // can hold the call or a conflicting copy of the same step.
@@ -965,6 +978,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
             // Retain links through entirely sparse steps. Only a primary
             // reset or a broken baseline breaks the cumulative sequence.
             const reset = resetsCounters(item.total, item.previous);
+            if (ms < bounds.start) rememberTurn(turnKeys, item, 'nori-usage:' + hash(checkpointIdentity(item)), 'earlier');
             const target = selected ? ranges.endpoints : ranges.contextSteps;
             target.push([hash(checkpointIdentity(item)), turnKey(item), item.predecessor,
               item.usage.input_tokens, item.usage.output_tokens,
@@ -995,6 +1009,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
               rid = id == null ? hash(codexIdentity(item, item.p.usage ?? {}))
                 : responseIdentity(map[item.provider] ?? item.provider, id);
               item.outsideRid = 'nori-usage:' + rid;
+              if (ms < bounds.start) rememberTurn(turnKeys, item, item.outsideRid, 'earlier');
               rememberAdjacent(ranges, item.outsideRid, checkpointCall(item).evidence);
             } else if (item.usage && Object.values(item.usage).some(Boolean)) {
               rid = hash(checkpointIdentity(item));
@@ -1028,8 +1043,12 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // for its own steps. Do not bind them to a separate current call.
         const ids = new Set(group.calls.map(item => item.rid).filter(Boolean));
         const outside = group.calls.filter(item => !item.rid);
-        const separate = ids.size && outside.length && outside.every(item => item.outsideRid && !ids.has(item.outsideRid)) &&
-          group.checkpoints.every(item => Date.parse(item.t) < bounds.start || Date.parse(item.t) >= bounds.end);
+        const independent = ids.size && outside.length && outside.every(item => item.outsideRid && !ids.has(item.outsideRid));
+        if (group.resumed && independent && outside.some(item => Date.parse(item.t) < bounds.start)) {
+          group.calls = group.calls.filter(item => item.rid || Date.parse(item.t) >= bounds.start);
+          group.checkpoints = group.checkpoints.filter(item => Date.parse(item.t) >= bounds.start);
+        }
+        const separate = independent && group.checkpoints.every(item => Date.parse(item.t) < bounds.start || Date.parse(item.t) >= bounds.end);
         // Late per-call evidence supersedes the cumulative receipt, but an
         // earlier refresh may already have recorded the step. A single
         // matching call can reuse that key. Multiple candidates must stop
@@ -1092,6 +1111,7 @@ function rememberTurn(keys, item, rid, kind = item.p ? 'call' : 'step') {
 function linkTurnKeys(keys, identities, priorKeys, conflict, cmo) {
   const turns = new Map();
   for (const [key, kind, rid] of keys) {
+    if (kind === 'resumed' || kind === 'earlier') continue;
     if (!turns.has(key)) turns.set(key, { call: new Set(), step: new Set(), prior: new Set(), incomplete: new Set(), invalidStep: new Set(), invalidAdjacentStep: new Set() });
     // A recovering checkpoint has no usable delta either. Its own end
     // counts can serve as the next baseline, unlike a broken checkpoint.
@@ -1369,6 +1389,36 @@ function boundaryComponents(field, spans, byTurn, free, target) {
     }
     target.push([field, limits, [...groups].map(key => [key, free.get(key) ?? 0])]);
   }
+}
+
+// Split only the validation view. Keep ledger aliases and raw export
+// metadata unchanged. A later day can still contribute to the resumed
+// sequence, while an independently owned earlier call cannot.
+function afterRecovery(ranges, turnKeys, identities) {
+  const resumed = new Set(), earlier = new Set(), current = new Set(), previous = new Set();
+  const selected = new Set(ranges.endpoints.map(([step]) => 'nori-usage:' + step));
+  for (const [turn, kind, id] of turnKeys) {
+    if (kind === 'resumed' && selected.has(id)) resumed.add(turn);
+    if (kind === 'earlier' && !identities.has(id)) earlier.add(id);
+  }
+  if (!resumed.size) return { ranges, turnKeys };
+  for (const [turn, kind, id] of turnKeys) {
+    if (kind !== 'call' || !resumed.has(turn)) continue;
+    if (identities.has(id)) current.add(turn);
+    if (earlier.has(id)) previous.add(turn);
+  }
+  const separate = turn => current.has(turn) && previous.has(turn);
+  return {
+    turnKeys: turnKeys.filter(([turn, kind, id]) =>
+      !separate(turn) || !earlier.has(id) || (kind !== 'call' && kind !== 'step')),
+    ranges: {
+      ...ranges,
+      contextSteps: ranges.contextSteps.filter(([step, turn]) => !separate(turn) || !earlier.has('nori-usage:' + step)),
+      // Rebuild these intervals from the retained endpoints. Source-local
+      // projections can still include the old sequence's contributions.
+      boundaries: ranges.boundaries.filter(([, , members]) => !members.some(([turn]) => separate(turn))),
+    },
+  };
 }
 
 // Match on the physical primary transition, never on a turn or amount
@@ -2095,7 +2145,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     const turns = value.turnKeys === undefined ? [] : value.turnKeys;
     if (!Array.isArray(turns) || turns.length > MAX_ROWS || !turns.every(pair =>
       Array.isArray(pair) && pair.length === 3 && typeof pair[0] === 'string' && /^[a-f0-9]{64}$/.test(pair[0]) &&
-      ['call', 'step', 'prior', 'incomplete', 'invalidStep', 'invalidAdjacentStep', 'recoveryStep', 'adjacentRecoveryStep'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
+      ['call', 'step', 'prior', 'incomplete', 'invalidStep', 'invalidAdjacentStep', 'recoveryStep', 'adjacentRecoveryStep', 'resumed', 'earlier'].includes(pair[1]) && typeof pair[2] === 'string' && /^nori-usage:[a-f0-9]{64}$/.test(pair[2]))) {
       throw new Error('Invalid turn inventory');
     }
     const pairs = value.checkpointKeys === undefined ? [] : value.checkpointKeys;
@@ -2123,6 +2173,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         const row = exportedRows.get(rid), ms = Date.parse(row.t);
         if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           rememberAdjacent(ranges, rid, counterEvidence({ ...row, total: totals.get(rid) }));
+          if (ms < bounds.start) turnKeys.push([turn, 'earlier', rid]);
         }
       }
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
@@ -2178,7 +2229,10 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       }
       if ((!exportedRows.has(rid) && !mixedSteps.has(step)) || (stepTurns.has(rid) && stepTurns.get(rid) !== turn)) throw Error();
       if (current.has(rid) || (mixedSteps.has(step) && selectedTurns.has(turn))) ranges.endpoints.push(tuple);
-      else ranges.contextSteps.push(tuple);
+      else {
+        if (Date.parse(exportedRows.get(rid)?.t) < bounds.start) turnKeys.push([turn, 'earlier', rid]);
+        ranges.contextSteps.push(tuple);
+      }
     }
     for (const tuple of value.turnLimits ?? []) {
       if (!Array.isArray(tuple) || tuple.length !== 6) throw Error();
@@ -2600,9 +2654,10 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   }
   // Derived intervals are local to this selection. The protected reader
   // rebuilds them from the endpoints after it narrows the export.
-  const joined = reconcileEndpoints(ranges, turnKeys, identities, evidenceFor, reject);
+  const active = afterRecovery(ranges, turnKeys, identities);
+  const joined = reconcileEndpoints(active.ranges, active.turnKeys, identities, evidenceFor, reject);
   checkAllocations(ranges.allocations, reject);
-  checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata);
+  checkBoundaries(active.ranges, joined, active.turnKeys, owners, identities, evidenceFor, reject, !!exportMetadata);
   checkCheckpoints([...ranges.checkpoints, ...joined.checkpoints], turnKeys, owners, identities, conflict, evidenceFor, !!exportMetadata);
   for (const { field } of subsets) {
     checkRanges([...ranges[field], ...joined[field]], owners, identities, evidenceFor, conflict, field, !!exportMetadata);

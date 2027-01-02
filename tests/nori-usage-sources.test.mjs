@@ -2643,3 +2643,56 @@ for (const mode of ['direct', 'isolated', 'wide']) for (const reverse of [false,
     });
   }
 }
+
+for (const isolated of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const [name, usage] of [
+    ['valid', { ...snapshot(11, 3, 2), total_tokens: 14 }],
+    ['bad total', { ...snapshot(11, 3, 2), total_tokens: 15 }],
+    ['missing output', { input_tokens: 11, total_tokens: 14 }],
+    ['reasoning overflow', snapshot(11, 3, 4)],
+  ]) {
+    for (const recovery of ['zero', 'nonzero', 'repeated zero', 'repeated nonzero', 'none', 'current conflict']) {
+      test('recovered same-turn call, isolated=' + isolated + ', ' + layout + ', ' + name + ', ' + recovery, async t => {
+        const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+        const prior = { ...record('previous', { ...snapshot(11, 3, 2), total_tokens: 14 }), timestamp: at(-2) };
+        const current = { ...record('current', { ...snapshot(8, 2, 1), total_tokens: 10 }), timestamp: at(1) };
+        const previous = cumulative(usage, at(-2));
+        const nonzero = recovery.endsWith('nonzero'), missing = recovery === 'none';
+        const reset = cumulative(nonzero ? snapshot(11, 3, 2) : snapshot(0, 0, 0), at(-1));
+        const last = cumulative(nonzero || missing ? snapshot(19, 5, 3) : snapshot(8, 2, recovery === 'current conflict' ? 0 : 1), at(1));
+        const repeat = recovery.startsWith('repeated') ? [{ ...reset, timestamp: at(-0.5) }] : [];
+        const steps = [previous, ...(missing ? [] : [reset]), ...repeat, last];
+        const roots = (layout === 'same' ? [[prior, ...steps.slice(0, -1), current, last]] : [[prior, current], steps])
+          .map(events => checkpointFixture(t, events));
+        const config = await readRoots(t, layout === 'reverse' ? roots.reverse() : roots, isolated);
+        const valid = recovery !== 'current conflict' && (!missing || name === 'valid');
+        await checkNative(config, valid ? [8, 0, 0, 2, 1] : undefined);
+      });
+    }
+  }
+}
+
+for (const isolated of [false, true]) for (const split of [false, true]) {
+  for (const earlier of [false, true]) for (const valid of [false, true]) {
+    test('only pre-recovery contributions are isolated, isolated=' + isolated + ', split=' + split +
+      ', prefix=' + earlier + ', valid=' + valid, async t => {
+      const at = n => new Date(Date.parse(bounds.start) + n * 1000).toISOString();
+      const after = new Date(Date.parse(bounds.end) + 1000).toISOString();
+      const calls = [
+        ...(earlier ? [{ ...record('first', snapshot(1, 1, 1)), timestamp: at(-3) }] : []),
+        { ...record('previous', snapshot(11, 3, 2)), timestamp: at(-2) },
+        { ...record('selected', snapshot(8, 2, 1)), timestamp: at(1) },
+        { ...record('next', snapshot(5, 1, 1)), timestamp: after },
+      ];
+      const steps = [
+        ...(earlier ? [cumulative(snapshot(1, 1, 1), at(-3))] : []),
+        cumulative({ ...snapshot(11, 3, 2), total_tokens: 15 }, at(-2)),
+        cumulative(snapshot(0, 0, 0), at(-1)), cumulative(snapshot(8, 2, 1), at(1)),
+        cumulative(snapshot(13, 3, valid ? 2 : 1), after),
+      ];
+      const roots = split ? [calls, steps] : [[...calls, ...steps]];
+      const config = await readRoots(t, roots.map(e => checkpointFixture(t, e)), isolated);
+      await checkNative(config, valid ? [8, 0, 0, 2, 1] : undefined);
+    });
+  }
+}

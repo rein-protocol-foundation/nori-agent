@@ -181,7 +181,12 @@ their fallback copies and the delta that would use the broken baseline.
 A separate neighboring call may own a neighboring step. The first valid
 checkpoint after a break restores the baseline without creating a charge.
 The `recoveryStep` and `adjacentRecoveryStep` markers distinguish this case
-so later independent deltas remain visible. When copies reveal a contradiction
+so later independent deltas remain visible. The `resumed` marker identifies
+the first increment from a baseline restored before the receipt window.
+The `earlier` marker distinguishes earlier calls and steps from later ones
+by opaque ID. For independent responses on both sides of recovery, the
+reader separates the earlier evidence before checking the resumed interval.
+Repeated snapshots do not consume the baseline. Ledger IDs are unchanged. When copies reveal a contradiction
 only after import, the reader checks the affected interval against linked
 calls on the selected day. A disputed endpoint cannot serve as the next
 step's baseline, even if the conflicting copy stops at that endpoint.

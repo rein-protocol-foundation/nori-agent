@@ -192,7 +192,14 @@ Two earlier tests allowed a successor of a disputed checkpoint. Both failed
 after correcting that expectation. The reader now distinguishes a broken
 baseline from a checkpoint restoring it, including across protected copies.
 All 88 affected cases passed, including 86 additions.
-The wider suite passed 1,875 tests. Two opt-in integrations and a Linux UID test
+The thirty-first review found that a neighboring error could block a
+separate response in the same turn even after baseline recovery. Earlier
+calls and steps are now separated when validating the new interval. Later
+calls still constrain it. Of 96 initial cases, 36 failed. Ten of 16 cases
+with later calls and 36 of 48 cases with repeated recovery snapshots also
+failed before correction. All 160 additions passed, including missing
+recovery and conflicting current counts.
+The wider suite passed 2,035 tests. Two opt-in integrations and a Linux UID test
 skipped. Scaffold and whitespace checks passed. The previous duplicate test kept
 the first disputed row. It now verifies that the collector excludes both copies.
 See the PR for independent review and CI. Revert the collector change to roll
