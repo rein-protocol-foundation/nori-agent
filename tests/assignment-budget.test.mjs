@@ -4,6 +4,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import { channel, fixture, id, openIntake, pageInfo, project, team } from './fixtures/assignment-intake.mjs';
 
 const startsAt = 1780000000000;
@@ -20,17 +21,21 @@ function limit(f, maxDecisions = 1, patch = {}) {
   return f;
 }
 
+function candidate(i) {
+  return { team, project, state: { type: 'started' },
+    id: 'aaaaaaaa-bbbb-4ccc-8ddd-000000000' + i, identifier: 'DEM-' + i,
+    createdAt: '2026-05-27T10:00:00Z', url: 'https://linear.app/demo/issue/DEM-' + i + '/other',
+    title: 'Group', description: 'Goal: Prepare a group report\nAcceptance: Sample includes group',
+    attachments: { nodes: [], pageInfo } };
+}
+
 test('a synthetic registration, every 64-item batch and progress share the same pre-call cap', async t => {
   for (const cap of [2, 3, 4]) {
     const f = fixture(t);
     f.enableProgress();
     limit(f, cap);
     f.matches = Array(64).fill('different');
-    for (let i = 100; i < 165; i++) f.issues.push({ team, project, state: { type: 'started' },
-      id: 'aaaaaaaa-bbbb-4ccc-8ddd-000000000' + i, identifier: 'DEM-' + i,
-      createdAt: '2026-05-27T10:00:00Z', url: 'https://linear.app/demo/issue/DEM-' + i + '/other',
-      title: 'Group', description: 'Goal: Prepare a group report\nAcceptance: Sample includes group',
-      attachments: { nodes: [], pageInfo } });
+    for (let i = 100; i < 165; i++) f.issues.push(candidate(i));
     assert.equal((await f.run()).status, cap === 2 ? 'unavailable' : 'paired');
     assert.equal(f.posts.length, cap === 2 ? 0 : 1);
     if (cap > 2) assert.equal((await f.call(blocker)).status, cap === 3 ? 'unavailable' : 'blocked');
@@ -92,7 +97,82 @@ test('only fresh mentioned user text can spend and only with the pinned hosted m
   assert.equal((await f.run()).status, 'paired');
 });
 
-test('native retries, revocation, expiry and drift invalidate even an apparently successful response', async t => {
+test('each decision uses the remaining window and keeps an earlier native timeout', async t => {
+  const f = fixture(t);
+  f.enableProgress();
+  limit(f, 3);
+  f.now = startsAt + 5000;
+  f.matches = ['different'];
+  f.issues.push(candidate(100));
+  f.onDecision = ({ purpose, timeoutMs, assertCurrent }) => {
+    assertCurrent();
+    f.calls.push([purpose, timeoutMs]);
+    f.now = startsAt + (f.calls.length === 1 ? 55000 : 58000);
+  };
+  assert.equal((await f.run()).status, 'paired');
+  assert.equal((await f.call(blocker)).status, 'blocked');
+  assert.deepEqual(f.calls, [['rein-acp.assignment', 8000], ['rein-acp.assignment-match', 5000],
+    ['rein-acp.assignment-progress', 2000]]);
+});
+
+test('window cancellation interrupts a delayed first send or resend even without another SDK check', async t => {
+  for (const sent of [0, 1]) {
+    const f = limit(fixture(t));
+    f.now = startsAt + 59970; // Hold the fixture clock still to isolate cancellation from result checks.
+    const attempts = [];
+    let cancelled;
+    f.onDecision = async ({ assertCurrent, signal, timeoutMs }) => {
+      assertCurrent();
+      if (sent) attempts.push('first');
+      try {
+        await delay(250, undefined, { signal });
+        attempts.push(sent ? 'resend' : 'first');
+      } catch (error) { cancelled = [error.name, signal.reason.name, timeoutMs]; }
+      // Return nominal success even if the transport swallowed cancellation.
+    };
+    assert.equal((await f.run()).status, 'unavailable');
+    assert.deepEqual(cancelled, ['AbortError', 'TimeoutError', 30]);
+    assert.equal(attempts.length, sent);
+    assert.equal(f.requests.length, 0);
+    const again = limit(openIntake(f.stateDir));
+    assert.equal((await again.run({ eventId: next })).status, 'unavailable');
+    assert.deepEqual(again.calls, []);
+  }
+});
+
+test('a result check can reject expiry but cannot undo two sends between callbacks', async t => {
+  const f = limit(fixture(t));
+  f.now = startsAt + 59999;
+  const attempts = [];
+  f.onDecision = ({ assertCurrent, signal }) => {
+    assertCurrent();
+    // Simulate a transport retry without yielding to the deadline timer.
+    const send = () => { if (!signal.aborted) attempts.push(f.now); };
+    send();
+    f.now++;
+    send();
+  };
+  assert.equal((await f.run()).status, 'unavailable');
+  assert.deepEqual(attempts, [startsAt + 59999, startsAt + 60000]);
+  assert.equal(f.requests.length, 0);
+});
+
+test('the original caller can still cancel a windowed review', async t => {
+  const f = limit(fixture(t));
+  const caller = new AbortController(), reason = Error('synthetic cancellation');
+  f.signal = caller.signal;
+  let observed;
+  f.onDecision = ({ assertCurrent, signal }) => {
+    assertCurrent();
+    caller.abort(reason);
+    observed = signal.reason;
+  };
+  assert.equal((await f.run()).status, 'unavailable');
+  assert.equal(observed, reason);
+  assert.equal(f.requests.length, 0);
+});
+
+test('excess SDK checks, revocation, expiry and drift invalidate even an apparently successful response', async t => {
   for (const change of [
     f => { f.host.plugins.entries['rein-router'].config.decision.allowPaidJev = false; },
     f => { f.host.plugins.entries['rein-acp'].config.assignmentIntake.projectId = 'changed'; },

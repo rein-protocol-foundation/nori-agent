@@ -33,7 +33,7 @@ function reserve(db, w, policy, operation) {
   if (!claim.run(operation, policy, w.startsAt, w.expiresAt, policy, w.maxDecisions, w.expiresAt, w.startsAt, policy).changes) deny();
 }
 
-export function boundedDecisions({ decisions, open, check, policy, channel, event, digest }) {
+export function boundedDecisions({ decisions, open, check, policy, channel, event, digest, clock = Date.now }) {
   const fingerprint = digest(channel, policy);
   let batch = 0;
   return { async evaluate(input, options) {
@@ -43,19 +43,23 @@ export function boundedDecisions({ decisions, open, check, policy, channel, even
     check();
     reserve(open(), policy.decisionWindow, fingerprint, digest(event, purpose, index));
     check();
-    // Like the passive classifier, count every native preflight, including
-    // retries. A failed or late check invalidates the result even if caught.
+    // Transport retries can occur between SDK checks. Also give the host
+    // a deadline for pending work, without extending either caller limit.
+    const remaining = Math.floor(policy.decisionWindow.expiresAt - clock());
+    if (remaining <= 0) deny();
+    const timeoutMs = Math.min(options.timeoutMs, remaining);
+    const signal = AbortSignal.any([options.signal, AbortSignal.timeout(remaining)]);
     let checks = 0, active = true;
     const assertCurrent = () => {
-      if (!active || ++checks > 32) { active = false; deny(); }
+      if (!active || signal.aborted || ++checks > 32) { active = false; deny(); }
       try { check(); } catch (error) { active = false; throw error; }
     };
     try {
       // Only the native decision belongs to this role. The Slack run, project
       // authorization, ledger and reply still belong to the original main turn.
       const agentId = policy.decisionWindow.reviewAgentId ?? options.agentId;
-      const result = await decisions.evaluate(input, { ...options, agentId, assertCurrent });
-      if (!active || !checks) deny();
+      const result = await decisions.evaluate(input, { ...options, agentId, assertCurrent, timeoutMs, signal });
+      if (!active || !checks || signal.aborted) deny();
       check();
       return result;
     } finally { active = false; }

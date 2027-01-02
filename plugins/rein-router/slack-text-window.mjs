@@ -100,8 +100,8 @@ export function reserveSlackDecision(w, event, context, usage, current, clock = 
   const model = pinnedParticipationModel(host, w);
   if (!model || !routerAllowsPaidJev(host) || !matchingSlackWindow(host, w)) return;
   usage.reserveDecision(w, id);
-  // SDK assertCurrent is called at least once for every physical dispatch,
-  // including retries. Count *all* checks conservatively (preparation too).
+  // Count SDK callbacks, including preparation. A transport retry can
+  // send another request between callbacks without consuming a check.
   let checks = 0;
   const validate = () => {
     const host = current();
