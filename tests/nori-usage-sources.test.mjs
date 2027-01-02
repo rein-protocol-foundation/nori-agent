@@ -3450,3 +3450,101 @@ for (const isolated of [false, true]) for (const before of [false, true]) {
     });
   }
 }
+
+function midnightPair(t, day, before, usage, layout = 'same') {
+  const edge = Date.parse(before ? day.start : day.end), offset = before ? 1000 : -1000;
+  const step = cumulative({ ...legacyShape, input_tokens: 8, output_tokens: 2 }, new Date(edge + offset).toISOString());
+  const call = { ...record('adjacent', usage), timestamp: new Date(edge - offset).toISOString() };
+  const groups = layout === 'same' ? [[step, call]] : layout === 'split' ? [[step], [call]] : [[call], [step]];
+  return { step, call, roots: groups.map(group => checkpointFixture(t, group)) };
+}
+
+for (const before of [false, true]) {
+  for (const layout of ['same', 'split', 'reverse']) for (const size of [9, 10, 11]) {
+    test('narrowed day retains its checkpoint, before=' + before + ', ' + layout + ', size=' + size, async t => {
+      const { roots } = midnightPair(t, bounds, before, snapshot(size - 2, 2, 0), layout);
+      const period = { start: new Date(Date.parse(bounds.start) - 2000).toISOString(),
+        end: new Date(Date.parse(bounds.end) + 2000).toISOString() };
+      const expected = size <= 10 ? [8, 0, 0, 2, 0] : undefined;
+      if (layout !== 'same') {
+        // A single protected file can also cover multiple owned roots.
+        const combined = await readRoots(t, roots, false);
+        await checkNative(await journalReader(t, combined, true)(period), expected);
+      }
+      for (const [isolated, interval] of [[false, bounds], [true, bounds], [true, period]]) {
+        await checkNative(await readRoots(t, roots, isolated, interval), expected);
+      }
+    });
+  }
+
+  for (const date of ['2026-11-05', '2026-11-01', '2026-03-08']) for (const stepFirst of [false, true]) {
+    test('one wide export, one reported charge, ' + date + ', before=' + before + ', stepFirst=' + stepFirst, async t => {
+      const day = calendarDayBounds({ date });
+      const { roots, call } = midnightPair(t, day, before, snapshot(8, 2, 0));
+      const adjacentDate = new Date(Date.parse(date) + (before ? -1 : 1) * 86400000).toISOString().slice(0, 10);
+      const neighbor = calendarDayBounds({ date: adjacentDate });
+      assert.ok(call.timestamp >= neighbor.start && call.timestamp < neighbor.end);
+      const period = before ? { start: neighbor.start, end: day.end } : { start: day.start, end: neighbor.end };
+      const config = await readRoots(t, roots, true, period);
+      const { fetchImpl, requests, reported } = nativeService();
+      const refresh = bounds => refreshNoriUsage({ config, bounds, now, fetchImpl });
+      const [first, second] = stepFirst ? [day, neighbor] : [neighbor, day];
+      const result = await refresh(first);
+      assert.equal(result.refresh.accepted, 1);
+      assert.equal(result.rows[0].in + result.rows[0].out, 10);
+      await assert.rejects(refresh(second), /Conflicting native reported/);
+      assert.equal(reported.size, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    });
+  }
+
+  test('narrowing retains the historical step key on both days, before=' + before, async t => {
+    const { roots, step } = midnightPair(t, bounds, before, snapshot(8, 2, 0));
+    const neighbor = calendarDayBounds({ date: before ? '2026-11-04' : '2026-11-06' });
+    const period = before ? { start: neighbor.start, end: bounds.end } : { start: bounds.start, end: neighbor.end };
+    const config = await readRoots(t, roots, true, period);
+    const { fetchImpl, requests, reported } = nativeService();
+    const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, step.payload.info.total_token_usage];
+    const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+    reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+      in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+    await assert.rejects(refreshNoriUsage({ config, bounds: neighbor, now, fetchImpl }), /Conflicting native reported/);
+    assert.equal(requests.filter(r => r.method === 'POST').length, 0);
+    const result = await refreshNoriUsage({ config, bounds, now, fetchImpl });
+    assert.equal(result.refresh.skipped, 1);
+    assert.equal(reported.size, 1);
+  });
+}
+
+test('narrowed checkpoints preserve missing primary counters as gaps and explicit zero as evidence', async t => {
+  const period = { start: calendarDayBounds({ date: '2026-11-04' }).start, end: bounds.end };
+  for (const input of [undefined, 0]) {
+    const { roots } = midnightPair(t, bounds, true, snapshot(input, 2, 0));
+    const config = await readRoots(t, roots, true, period);
+    await checkNative(config, input === 0 ? [8, 0, 0, 2, 0] : undefined);
+  }
+});
+
+test('wide and daily alternatives are exclusive and cannot be detached or modified', async t => {
+  const period = { start: calendarDayBounds({ date: '2026-11-04' }).start, end: bounds.end };
+  const { roots, call } = midnightPair(t, bounds, true, snapshot(8, 2, 0));
+  const config = await readRoots(t, roots, true, period);
+  const path = config.imports[0].path;
+  const data = JSON.parse(readFileSync(path, 'utf8'));
+  assert.deepEqual(data.rows.map(r => r.t), [call.timestamp]);
+  const whole = await collectNoriUsageSources({ config, bounds: period, now, readNativePrices: false });
+  assert.equal(whole.coverage.complete, true);
+  assert.deepEqual(whole.rows.map(r => r.t), [call.timestamp]);
+  assert.equal(data.receiptDays.length, 2);
+  for (const change of [
+    value => { delete value.receiptDays; },
+    value => { delete value.receiptDigest; },
+    value => { value.receiptDays[0].rows[0].out++; },
+    value => { value.coverage.complete = false; },
+  ]) {
+    const altered = structuredClone(data);
+    change(altered);
+    writeFileSync(path, JSON.stringify(altered));
+    await checkNative(config);
+  }
+});

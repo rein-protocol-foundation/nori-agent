@@ -1,5 +1,30 @@
 # Nori-Agent development, verification and deployment record
 
+Refs #68 and #228 · SA-OBS-02 · 2027-01-01 PST · Codex · [Protected ACP export](acceptance-evidence.md#narrowing-a-protected-acp-export).
+Open, offline checks only. Node 24.16.0, existing local dependencies, zsh.
+
+```sh
+node --test --test-concurrency=3 --test-timeout=30000 tests/{cmo-*,daily-agent-receipt*,nori-usage-*,bailian-receipt-pricing-native,ci-scope}.test.mjs
+node scripts/check.mjs
+git diff --check
+```
+
+On `c40449b9`, 4 of 54 dispatch comparisons failed. After the fix all 54
+passed. The wider suite passed 3,099 with no failures. Two opt-in native
+checks and a Linux UID check skipped locally. Scaffold and whitespace
+checks passed. Coverage includes 23/25-hour days, both ledger orders,
+historical step IDs, missing versus zero input, and two roots exported
+together or separately. A whole-interval export keeps its original rows.
+
+Two independent synthetic controls still reproduce on direct reads.
+For one thread, copy just the final checkpoint of (11,1) followed by
+(22,2) into another journal. The reader counts 48 tokens instead of 24.
+Separately, give one root a prior-day (11,1,0) step and today's independent
+(8,2,1) call in the same turn. Put the matching prior-day call in a second
+root. The first root rejects today's call before joining the second.
+Moving the prior-day call into the first root restores it. Both need
+separate follow-up. No deployment, backfill or live verification.
+
 Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · [Native usage counters](acceptance-evidence.md#native-usage-counters).
 Node 24.16.0 with existing local dependencies, Bash or zsh.
 

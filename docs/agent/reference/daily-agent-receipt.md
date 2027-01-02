@@ -221,6 +221,23 @@ represent one physical step. A neighboring step keeps its ledger keys
 even if its journal also contains a per-call fragment outside this day.
 When narrowing a wider export, retain the aliases of a neighboring
 response if another source selects that response on this day.
+
+For an isolated Codex export spanning Los Angeles dates, a per-call record
+can displace a checkpoint on another day of the same turn. The optional
+`receiptDays` array stores separate sanitized selections for the affected
+full calendar days, including their coverage, constraints and ledger keys.
+All selections use one scan. A failed scan or a missing primary counter
+prevents this fallback. At most 32 affected days can be projected per
+export. The normal single-day scheduler needs no extra selections.
+
+After checking ownership, freshness and the enclosing interval, the reader
+checks the `receiptDigest` over the enclosing data and selections, then
+uses only the exact matching day. This checksum detects inconsistent
+copies. File permissions still establish trust. The whole interval keeps
+its own reconciliation result. Existing exports without these fields
+retain their original interpretation. The reader never infers a missing
+row from an old export or combines a daily selection with its parent.
+
 Above 4,096 selected alias pairs, `checkpointGroups` groups them by target
 row instead of repeating the target in each pair. Each group uses canonical
 base64 for the concatenated full 32-byte IDs. Readers also accept the original

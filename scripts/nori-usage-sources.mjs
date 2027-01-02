@@ -942,7 +942,7 @@ function codexSequences(thread, bounds, ranges) {
   return items.filter(item => !item.origin);
 }
 
-async function collectCodex(source, config, bounds, accept, { comparisons, priorKeys, turnKeys, ranges }) {
+async function collectCodex(source, config, bounds, accept, { comparisons, priorKeys, turnKeys, ranges, projection }) {
   const entry = sourceEntry(source, 'codex-owned');
   // These two private homes are isolated by Unix account. Shared homes must
   // explicitly opt in and can restrict ownership to a canonical project tree.
@@ -957,7 +957,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
   if (source.projectRoot && !isAbsolute(source.projectRoot)) throw Error('Expected absolute CLI project root');
   const map = aliases(config, source), gateways = gatewaySet(config, source);
   const threads = new Map();
-  try {
+  async function scan() {
     const root = await realpath(resolve(source.root));
     if (dedicated && root !== source.root) throw Error('Unexpected dedicated CLI root');
     let files = [], scannedBytes = 0, scannedEvents = 0;
@@ -1032,7 +1032,18 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         if (legacy.length) thread.journals.push(legacy.map(project));
       } catch { issue(entry, 'Owned Codex journal unavailable or malformed'); }
     }
-    for (const thread of threads.values()) {
+  }
+  try {
+    // Selection mutates the projected counters. Each receipt must start
+    // from the same scan, even if the journal grows during export.
+    const saved = projection?.scans.get(source);
+    if (saved) Object.assign(entry, saved.entry);
+    else {
+      await scan();
+      projection?.scans.set(source, { threads, entry: { ...entry } });
+    }
+    for (const original of (saved?.threads ?? threads).values()) {
+      const thread = projection ? structuredClone(original) : original;
       // A modern per-call record and legacy cumulative checkpoint describe the same calls.
       // Prefer records for a turn; cumulative deltas are fallback for legacy-only turns.
       const turns = new Map();
@@ -1085,7 +1096,7 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         turns.set(key, group);
       }
       const observations = [];
-      for (const group of turns.values()) {
+      for (const [turn, group] of turns) {
         const { calls, checkpoints, recoveryAt, resumed } = group;
         if (resumed) {
           // One window per turn. Prefer a selected step, falling back to
@@ -1110,6 +1121,17 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         // below, just as if it came from a separate root.
         for (const item of calls) observations.push(item);
         const selected = item => Date.parse(item.t) >= bounds.start && Date.parse(item.t) < bounds.end;
+        if (projection?.turns && group.relevant) {
+          // A second owned root may hold the opposite representation.
+          const dates = projection.turns.get(turn) ?? { calls: new Set(), steps: new Set() };
+          for (const call of calls) if (selected(call)) dates.calls.add(receiptDate.format(Date.parse(call.t)));
+          for (const step of checkpoints) {
+            if (selected(step) && step.usage && Object.values(step.usage).some(Boolean)) {
+              dates.steps.add(receiptDate.format(Date.parse(step.t)));
+            }
+          }
+          projection.turns.set(turn, dates);
+        }
         if (!calls.some(selected)) {
           // Another root may supply today's copy of a neighboring call.
           // Keep its step and all old ledger keys even when neither is
@@ -2555,9 +2577,27 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
   try {
     if (!Number.isSafeInteger(source.expectedUid) || !Number.isFinite(source.maxAgeHours) || source.maxAgeHours <= 0) throw new Error('Import requires owner and freshness bounds');
     const contents = (await stableFile(source.path, { expectedUid: source.expectedUid, privateMode: true })).toString('utf8');
-    const value = JSON.parse(contents);
-    const exported = Date.parse(value.exportedAt), interval = validateBounds(value.interval);
+    let value = JSON.parse(contents);
+    const exported = Date.parse(value.exportedAt);
+    let interval = validateBounds(value.interval);
     if (value.schemaVersion !== 1 || value.sourceId !== source.id || !Number.isFinite(exported) || exported > now + 60_000 || now - exported > source.maxAgeHours * 3_600_000 || interval.start > bounds.start || interval.end < bounds.end || !Array.isArray(value.rows) || value.rows.length > MAX_ROWS) throw new Error('Stale or incomplete source export');
+    if (value.receiptDays !== undefined || value.receiptDigest !== undefined) {
+      const { receiptDays, receiptDigest, ...outer } = value;
+      if (!Array.isArray(receiptDays) || receiptDays.length > MAX_RECEIPT_DAYS ||
+          hash(JSON.stringify([outer, receiptDays])) !== receiptDigest) throw Error();
+      const dates = new Set();
+      for (const day of receiptDays) {
+        const span = validateBounds(day.interval);
+        const date = receiptDate.format(span.start);
+        const expected = receiptWindow(date);
+        if (dates.has(date) || span.start < interval.start || span.end > interval.end ||
+            day.interval.start !== expected.start || day.interval.end !== expected.end ||
+            !Array.isArray(day.rows) || day.rows.length > MAX_ROWS) throw Error();
+        dates.add(date);
+        if (span.start === bounds.start && span.end === bounds.end) value = day;
+      }
+      interval = validateBounds(value.interval);
+    }
     if (!value.coverage?.complete) issue(entry, 'Exporter reported incomplete coverage');
     unpackConstraints(value);
     // Optional version-one metadata. Old exports have no aliases. Neither
@@ -3069,7 +3109,11 @@ function collectCmo({ entry, records }, bounds, { accept, conflict, identities, 
 }
 
 /** Collect sanitized inference rows; identity hashes stay local and never become report dimensions. */
-export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, exportMetadata, gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}) {
+export async function collectNoriUsageSources(options) {
+  return collectSources(options);
+}
+
+async function collectSources({ config, bounds, magpieUrl, fetchImpl, exportMetadata, gatewayResponseIds = [], receiptImages, readNativePrices = true, requireNativePrices = false, now = new Date() } = {}, projection) {
   const interval = validateBounds(bounds), nowMs = new Date(now).getTime();
   if (!config || typeof config !== 'object' || Array.isArray(config)) throw new Error('Explicit Nori usage source configuration required');
   for (const key of ['profiles', 'codexRoots', 'imports']) if (config[key] !== undefined && (!Array.isArray(config[key]) || config[key].length > 32)) throw new Error('Invalid usage source configuration');
@@ -3126,9 +3170,15 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
   const comparisons = [], priorKeys = new Map(), turnKeys = [];
   const ranges = { reasoning: [], cached: [], writes: [], shared: [], checkpoints: [],
     allocations: [], adjacent: [], narrowedAliases: [], boundaries: [], turnLimits: [], endpoints: [], contextSteps: [], priorGroups: [], legacyConflicts: [], recoveryWindows: [], sequences: [], selectedTimes: new Map(), callWindows: [] };
-  const metadata = { comparisons, priorKeys, turnKeys, ranges };
+  const metadata = { comparisons, priorKeys, turnKeys, ranges, projection };
   for (const source of config.codexRoots ?? []) sources.push(await collectCodex(source, config, interval, accept, metadata));
   for (const source of config.imports ?? []) sources.push(await collectImport(source, interval, nowMs, accept, metadata));
+  // A day may resolve a cross-date ownership conflict differently, but
+  // it must never rescue a failed scan or a missing primary counter.
+  if (projection?.turns) {
+    projection.blocked = sources.some(entry => entry.status !== 'complete') || unmetered.size > 0 ||
+      [...identities.values()].some(({ evidence }) => !evidence || resolveNative(evidence, {}));
+  }
   // A wider export may have attached the old step keys to a call that
   // is outside this receipt locally but selected by another source.
   for (const [legacy, rid] of ranges.narrowedAliases) {
@@ -3338,13 +3388,59 @@ export async function collectNoriUsageSources({ config, bounds, magpieUrl, fetch
     sources, pricing, native, identityConflicts: conflicts, ownership: 'Configured Nori profiles, CMO, isolated ACP and owned CLI journals' } };
 }
 
+// The isolated exporter also runs as a standalone module over stdin.
+// Find the actual LA date boundaries, including 23- and 25-hour days.
+const receiptDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' });
+const MAX_RECEIPT_DAYS = 32;
+function receiptWindow(date) {
+  const noon = Date.parse(date + 'T12:00:00Z');
+  function boundary(low, high) {
+    const first = receiptDate.format(low);
+    while (high - low > 1) {
+      const mid = Math.floor((low + high) / 2);
+      if (receiptDate.format(mid) === first) low = mid;
+      else high = mid;
+    }
+    return new Date(high).toISOString();
+  }
+  return { start: boundary(noon - 86400000, noon), end: boundary(noon, noon + 86400000) };
+}
+
 export async function exportNoriUsage({ config, bounds, magpieUrl, fetchImpl, now = new Date() }) {
   if (!idPattern.test(config.sourceId ?? '')) throw new Error('Export requires sourceId');
-  const exportMetadata = {};
-  const result = await collectNoriUsageSources({ config, bounds, magpieUrl, fetchImpl, now, exportMetadata, readNativePrices: false });
-  packConstraints(exportMetadata);
-  return { schemaVersion: 1, ...exportMetadata, sourceId: config.sourceId, exportedAt: new Date(now).toISOString(), exporterUid: process.getuid?.() ?? null,
-    interval: { start: new Date(bounds.start).toISOString(), end: new Date(bounds.end).toISOString() }, ...result };
+  const interval = validateBounds(bounds);
+  const wide = config.codexRoots?.length && !config.profiles?.length && !config.imports?.length && !config.cmoUsage &&
+    receiptDate.format(interval.start) !== receiptDate.format(interval.end - 1);
+  const projection = wide ? { scans: new Map(), turns: new Map() } : null;
+  async function select(bounds, context) {
+    const exportMetadata = {};
+    const result = await collectSources({ config, bounds, magpieUrl, fetchImpl, now, exportMetadata, readNativePrices: false }, context);
+    packConstraints(exportMetadata);
+    return { ...exportMetadata, interval: { start: new Date(bounds.start).toISOString(), end: new Date(bounds.end).toISOString() }, ...result };
+  }
+  const value = { schemaVersion: 1, sourceId: config.sourceId, exportedAt: new Date(now).toISOString(),
+    exporterUid: process.getuid?.() ?? null, ...await select(bounds, projection) };
+  if (!projection || projection.blocked) return value;
+  // Filtering selected rows cannot recover a checkpoint displaced by
+  // a call on a different day. Preserve the daily selection and all its
+  // ledger guards together. Never concatenate it with the wider rows.
+  const days = new Set(), receiptDays = [];
+  for (const { calls, steps } of projection.turns.values()) {
+    if (!calls.size || !steps.size || (calls.size === 1 && steps.size === 1 && calls.has(steps.values().next().value))) continue;
+    for (const date of calls) days.add(date);
+    for (const date of steps) days.add(date);
+  }
+  for (const date of days) {
+    const day = receiptWindow(date);
+    if (Date.parse(day.start) < interval.start || Date.parse(day.end) > interval.end) continue;
+    if (receiptDays.length >= MAX_RECEIPT_DAYS) throw Error('Too many daily checkpoint selections');
+    receiptDays.push(await select(day, { scans: projection.scans }));
+  }
+  if (receiptDays.length) {
+    value.receiptDigest = hash(JSON.stringify([value, receiptDays]));
+    value.receiptDays = receiptDays;
+  }
+  return value;
 }
 /** Explicit accounting refresh only: append owned direct usage through Magpie's native ingest API.
  * Reads/previews never call this. Magpie prices the native ledger independently of receipt display rates.
