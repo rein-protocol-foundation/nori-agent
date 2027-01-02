@@ -248,6 +248,10 @@ these dates before reconciliation, even if a second root contains the
 same checkpoint. Another root may place
 a reset between that step and the call that displaced it, even when the
 call is beyond the daily lookup window.
+A file with a reset may contain only the first few checkpoints in that
+sequence. Its reported subset totals still constrain those steps. Check
+the calls against all distinct increments in the aligned sequence,
+counting a shared prefix once.
 When a turn contains checkpoints and a call, include the receipt dates
 that can see the call within the 25-hour window. Even if this file has
 only one date, another file may supply an increment on a neighboring

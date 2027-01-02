@@ -208,6 +208,16 @@ and wide exports, separate and combined files, and both ledger orders
 and historical keys. Varying the times passed another 1,440 comparisons.
 The original 54 passed. The wider suite passed 5,214 with three skips.
 
+Review 29 found a reset file containing only the first (1,1) checkpoint
+of a sequence ending at (9,3). On `06023df5`, 24 of 216 comparisons
+rejected a valid (8,2) call because the reader applied the first step's
+capacity to the whole sequence. The reader now preserves local interval
+amounts and checks the full set of distinct steps together. All 216
+passed across six file orders, including 120 cases that rejected excess
+input, output, reasoning or cache usage without a write. Varying the
+first step and the reset time passed 1,944 additional comparisons.
+The original 54 passed. The wider suite passed 5,430 with three skips.
+
 A separate invalid-export control still fails closed as on `c40449b9`.
 Remove the local call from the checkpoint file, leaving a bad (11,3)
 snapshot reporting 15, a zero recovery, then a valid (8,2) step on the

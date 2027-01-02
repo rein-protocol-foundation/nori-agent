@@ -2462,6 +2462,16 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
   }
   if (linkedCalls.size) checkSubsetSteps(steps, turnBounds, reject, linkedCalls);
   const relevant = new Set(steps.filter(step => step.selected).map(step => step.turn));
+  // A file can close a sequence with a reset but contain only a prefix
+  // of its increments. Count each aligned physical step once, even when
+  // several files repeat that prefix.
+  const totals = new Map();
+  for (const { turn, input, output } of steps) {
+    if (!totals.has(turn)) totals.set(turn, { input: 0, output: 0 });
+    const total = totals.get(turn);
+    total.input += input;
+    total.output += output;
+  }
   for (const source of [ranges.boundaries, joined.boundaries]) for (const [field, limits, members] of source) {
     // Narrowing a wider export can move a whole interval and its calls
     // outside the receipt. Do not apply it to an independent response.
@@ -2470,9 +2480,14 @@ function checkBoundaries(ranges, joined, turnKeys, owners, identities, evidenceF
     const capacity = new Map(members);
     for (const [, parts] of limits) for (const [turn, n] of parts) capacity.set(turn, capacity.get(turn) + n);
     for (const [turn, free] of members) {
-      const [min, max] = turnBounds(turn, field, capacity.get(turn), selected, outside);
+      // Keep this file's interval amounts fixed. Calls may also use the
+      // other increments, whose subsets are checked in the joined view.
+      const local = capacity.get(turn);
+      const total = totals.get(turn)?.[field === 'reasoning' ? 'output' : 'input'] ?? 0;
+      const extra = source === ranges.boundaries ? Math.max(0, total - local) : 0;
+      const [min, max] = turnBounds(turn, field, local + extra, selected, outside);
       const spans = new Map();
-      if (free) spans.set({}, free);
+      if (free + extra) spans.set({}, free + extra);
       groups.set(turn, { bounds: { min, max, spans } });
     }
     // A single source can contain just a prefix of the turn. Only the

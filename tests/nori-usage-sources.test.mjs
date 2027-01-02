@@ -4697,3 +4697,36 @@ for (const mode of ['direct', 'daily', 'combined daily', 'wide', 'combined']) fo
     });
   }
 }
+
+for (const files of ['abc', 'acb', 'bac', 'bca', 'cab', 'cba']) {
+  for (const mode of ['direct', 'daily', 'wide', 'combined']) {
+    for (const kind of ['match', 'reasoning', 'read', 'write', 'excess input', 'excess output', 'excess reasoning', 'excess read', 'excess write']) {
+      test('a reset after a checkpoint copy preserves the longer sequence, ' + [files, mode, kind], async t => {
+        const first = calendarDayBounds({ date: '2026-11-04' });
+        const period = { start: first.start, end: bounds.end };
+        const at = hours => new Date(Date.parse(bounds.start) + hours * 3600000).toISOString();
+        const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+        if (kind === 'reasoning') usage.reasoning_output_tokens = 2;
+        if (kind === 'read') usage.cached_input_tokens = 3;
+        if (kind === 'write') usage.cache_write_input_tokens = 3;
+        const observed = { ...usage };
+        if (kind === 'excess input') observed.input_tokens = 10;
+        if (kind === 'excess output') observed.output_tokens = 4;
+        if (kind === 'excess reasoning') observed.reasoning_output_tokens = 1;
+        if (kind === 'excess read') observed.cached_input_tokens = 1;
+        if (kind === 'excess write') observed.cache_write_input_tokens = 1;
+        const prefix = cumulative({ ...legacyShape, input_tokens: 1, output_tokens: 1 }, at(-2));
+        const roots = {
+          a: checkpointFixture(t, [prefix, cumulative({ ...usage, input_tokens: 9, output_tokens: 3 }, at(1))]),
+          b: checkpointFixture(t, [{ ...record('actual', observed), timestamp: at(-1) }]),
+          c: checkpointFixture(t, [prefix, cumulative(snapshot(0, 0, 0), at(2))]),
+        };
+        const config = await readRoots(t, [...files].map(name => roots[name]), mode === 'daily' || mode === 'wide',
+          mode === 'wide' ? period : bounds);
+        const source = mode === 'combined' ? await journalReader(t, config, true)(period) : config;
+        const { cached_input_tokens: read, cache_write_input_tokens: write, reasoning_output_tokens: reasoning } = usage;
+        await checkNative(source, kind.startsWith('excess') ? null : [8 - read - write, read, write, 2, reasoning]);
+      });
+    }
+  }
+}
