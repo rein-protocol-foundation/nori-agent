@@ -4130,3 +4130,46 @@ for (const mode of ['direct', 'daily', 'wide']) for (const files of ['abc', 'acb
     });
   }
 }
+
+for (const reset of [12, 24, 25]) for (const reverse of [false, true]) {
+  for (const input of [7, 8, 9]) for (const order of ['call', 'step', 'legacy']) {
+    const label = 'reset=' + reset + ', reverse=' + reverse + ', input=' + input + ', ' + order;
+    test('overlapping daily and wide reset intervals retain the prior call, ' + label, async t => {
+      const first = calendarDayBounds({ date: '2026-11-04' });
+      const last = calendarDayBounds({ date: '2026-11-06' });
+      const at = hours => new Date(Date.parse(bounds.start) + hours * 3600000).toISOString();
+      const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      const step = cumulative(usage, at(1));
+      const a = checkpointFixture(t, [step, cumulative(snapshot(0, 0, 0), at(reset))]);
+      codexJournal(a.codexRoots[0].root, 'other.jsonl', { thread: 'extra', events: [
+        cumulative(snapshot(3, 2, 0), at(-5)),
+        { ...record('extra', snapshot(3, 2, 0)), timestamp: at(-4) },
+      ] });
+      const b = checkpointFixture(t, [{ ...record('actual', snapshot(input, 2, 0)), timestamp: at(-1) }]);
+      const roots = reverse ? [b, a] : [a, b];
+      const config = await readRoots(t, roots, true, { start: first.start, end: reset > 24 ? last.end : bounds.end });
+      const { fetchImpl, requests, reported } = nativeService();
+      const refresh = (day, source = config) => refreshNoriUsage({ config: source, bounds: day, now, fetchImpl });
+      const result = await collectNoriUsageSources({ config, bounds, now, readNativePrices: false });
+      assert.equal(result.coverage.complete, input <= 8);
+      assert.deepEqual(result.rows.map(row => row.in), input <= 8 ? [8] : []);
+      if (order === 'call') {
+        assert.equal((await refresh(first, b)).refresh.accepted, 1);
+        await assert.rejects(refresh(bounds), input > 8 ? /refresh refused/ : /Conflicting native reported/);
+      } else if (order === 'legacy') {
+        const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+        reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+        await assert.rejects(refresh(first), /refresh refused|Conflicting native reported/);
+      } else if (input > 8) {
+        await assert.rejects(refresh(bounds), /refresh refused/);
+      } else {
+        assert.equal((await refresh(bounds)).refresh.accepted, 1);
+        await assert.rejects(refresh(first), /refresh refused|Conflicting native reported/);
+      }
+      assert.equal(reported.size, order === 'step' && input > 8 ? 0 : 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, order === 'legacy' ? 0 : reported.size);
+    });
+  }
+}

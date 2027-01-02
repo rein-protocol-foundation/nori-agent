@@ -252,6 +252,9 @@ reset, so sharing one timestamp across files can hide a ledger match.
 Match anonymous windows per observation in each file, in call order.
 An earlier marker shares the following call's window. A dated copy
 outside the closed intervals cannot inherit another copy's match.
+Before comparing timestamps, combine overlapping portions of the same
+reset interval across the daily and enclosing views. Preserve gaps and
+separate reset identities.
 A file with no matching daily selection retains its full key inventory.
 Check those keys against the dates requested from the reported ledger.
 For a private neighbor timestamp, use the possible range on its side of

@@ -82,7 +82,14 @@ new cases failed. A timestamp-only correction still failed eight earlier
 direct and daily checks. Binding each reference to its own timestamp
 or private window fixed all 108 cases across six file orders, both
 reporting orders and prior ledger IDs. The original 54 comparisons
-passed. The wider suite passed 3,938 with no failures. Two opt-in native
+passed. The wider suite passed 3,938 with no failures.
+The fifteenth review found that a daily reset interval could hide the
+earlier part of the same interval in a wider file. On `45e44508`, 30 of
+54 new cases failed. Combining overlapping spans for the same reset
+restored prior-day ledger checks even when the daily view clipped both
+ends. All 54 passed, as did 720 additional in-memory comparisons varying
+the prior call and reset times. The wider suite passed 3,992 with no
+failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

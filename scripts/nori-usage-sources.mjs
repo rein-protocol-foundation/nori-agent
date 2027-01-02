@@ -1689,7 +1689,20 @@ function assignSequences(ranges, keys) {
       for (const tag of packedIds(unpackKeys(packed, 54))) blocks.set(turn + tag, key);
     }
   }
-  for (const list of intervals.values()) list.sort((a, b) => a.high - b.high || a.key.localeCompare(b.key));
+  // A daily view clips both ends of an enclosing reset interval. Union
+  // overlapping views of that reset before looking up a call by time.
+  // Keep gaps and distinct resets separate, even on the same turn.
+  for (const [turn, list] of intervals) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => a.key.localeCompare(b.key) || a.low - b.low);
+    const merged = [];
+    for (const span of list) {
+      const last = merged.at(-1);
+      if (last?.key === span.key && span.low <= last.high) last.high = Math.max(last.high, span.high);
+      else merged.push(span);
+    }
+    intervals.set(turn, merged.sort((a, b) => a.high - b.high || a.key.localeCompare(b.key)));
+  }
   // A shorter copy can end before the explicit zero. Its identical
   // physical step still belongs to the interval observed in the full copy.
   const endpoints = [...ranges.endpoints, ...ranges.contextSteps];
