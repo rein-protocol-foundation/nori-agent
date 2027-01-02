@@ -44,7 +44,13 @@ The eighth review found that a neighboring copy of the same response
 could override another file's time across a reset. Six of 36 cases failed
 on `39a9b1f6`. Keeping each timestamp with its own reference passed all
 36 across both file orders, both posting orders and the old ledger key.
-The wider suite passed 3,414 with no failures. Two opt-in native
+The wider suite passed 3,414 with no failures.
+The ninth review reproduced a duplicate when a separate export without
+a daily selection held the distant key. The simulated ledger now filters
+reported rows by the requested dates. Sixteen of 32 checks failed on
+`33fbb406`. All 32 passed after checking both dated rows and opaque
+neighbor keys against that query. Independent turns remained billable.
+The wider suite passed 3,446 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported

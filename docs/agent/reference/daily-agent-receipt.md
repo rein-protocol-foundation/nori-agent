@@ -241,8 +241,12 @@ Match checkpoint identities in the same pass, even if only the enclosing
 file includes a reset at or beyond the daily lookahead. Keep each file's
 time with its own reference. Copies of one response can straddle a
 reset, so sharing one timestamp across files can hide a ledger match.
-Distant identities can only block a write. Their counts never enter the receipt. The normal
-single-day scheduler needs no extra selections.
+A file with no matching daily selection retains its full key inventory.
+Check those keys against the dates requested from the reported ledger.
+For a private neighbor timestamp, use the possible range on its side of
+the export. If the query cannot rule out a prior charge, exclude the
+related row and refuse refresh. Distant counts never enter the receipt.
+The normal single-day scheduler needs no extra selections.
 
 After checking ownership, freshness and the enclosing interval, the reader
 checks the `receiptDigest` over the enclosing data and selections, then

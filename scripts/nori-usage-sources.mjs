@@ -2694,6 +2694,7 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
       const key = [turn, kind, rid];
       turnKeys.push(key);
       if (localTimes.has(rid)) ranges.neighborTimes.set(key, localTimes.get(rid));
+      return key;
     }
     if (enclosing) {
       const { outer, receiptDays } = enclosing;
@@ -2763,10 +2764,21 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
     if (value.inclusiveInputs !== undefined && (!Array.isArray(value.inclusiveInputs) ||
         value.inclusiveInputs.length > MAX_ROWS || !value.inclusiveInputs.every(isUsageKey))) throw Error();
     const inclusive = new Set(value.inclusiveInputs ?? []);
+    // A plain wide file keeps its full set of ledger keys. They can
+    // protect a row restored from a different file only if Magpie's
+    // reported query can actually see the corresponding date.
+    const [first, last] = nativePeriod(bounds).split('..');
+    const queryStart = Date.parse(first), queryEnd = Date.parse(last) + 86400000;
+    const checkWindow = interval.start !== bounds.start || interval.end !== bounds.end;
+    const distant = new Set();
     for (const candidate of value.rows) {
       const ms = Date.parse(candidate?.t);
       exportedRows.set(candidate.rid, candidate);
       if (ms >= bounds.start && ms < bounds.end) current.add(candidate.rid);
+      else if (checkWindow) {
+        localTimes.set(candidate.rid, ms);
+        if (ms < queryStart || ms >= queryEnd) distant.add(candidate.rid);
+      }
     }
     const totals = new Map();
     if (value.explicitTotals !== undefined) {
@@ -2777,19 +2789,31 @@ async function collectImport(source, bounds, now, accept, { priorKeys, turnKeys,
         totals.set(pair[0], whole(pair[1]));
       }
     }
+    // An export may hold only an opaque key for a neighbor just outside
+    // its interval. If the possible time range extends beyond the query,
+    // the ledger cannot rule out an earlier charge. Keep times private.
+    if (checkWindow) {
+      const before = interval.start - 25 * 3600000 < queryStart;
+      const after = interval.end + 25 * 3600000 > queryEnd;
+      const earlier = new Set(turns.filter(([, kind]) => kind === 'earlier').map(([, , id]) => id));
+      for (const [, kind, id] of turns) {
+        if ((kind === 'call' || kind === 'step') && !exportedRows.has(id) &&
+            (earlier.has(id) ? before : after)) distant.add(id);
+      }
+    }
     for (const [turn, kind, rid] of turns) {
       if (kind === 'call' && !current.has(rid) && exportedRows.has(rid)) {
         const row = exportedRows.get(rid), ms = Date.parse(row.t);
         if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           adjacentCalls.add(rid);
-          localTimes.set(rid, ms);
           rememberAdjacent(ranges, rid, counterEvidence({ ...row, total: totals.get(rid) }), row.model);
           if (ms < bounds.start) addTurn(turn, 'earlier', rid);
         }
       }
       const missing = !value.coverage?.complete && (kind === 'call' || kind === 'step') && !exportedRows.has(rid);
       if (kind === 'step' && !current.has(rid)) neighbors.set(rid, turn);
-      addTurn(turn, missing ? 'incomplete' : kind, rid);
+      const key = addTurn(turn, missing ? 'incomplete' : kind, rid);
+      if (distant.has(rid) && (kind === 'call' || kind === 'step')) ranges.guards.keys.push(key);
     }
     if (value.legacyConflicts !== undefined) {
       if (!Array.isArray(value.legacyConflicts) || value.legacyConflicts.length > MAX_ROWS) throw Error();

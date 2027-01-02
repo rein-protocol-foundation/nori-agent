@@ -59,7 +59,11 @@ function nativeService() {
       }
       return new Response(JSON.stringify({ accepted, skipped }));
     }
-    const all = url.searchParams.get('via') === 'through' ? gateway : [...reported.values()];
+    const [start, end] = url.searchParams.get('period').split('..');
+    const all = url.searchParams.get('via') === 'through' ? gateway : [...reported.values()].filter(row => {
+      const date = new Date(row.t).toISOString().slice(0, 10);
+      return date >= start && date <= end;
+    });
     const offset = Number(url.searchParams.get('offset'));
     return new Response(JSON.stringify({ rows: all.slice(offset, offset + 500), total: all.length, offset }));
   };
@@ -3875,6 +3879,51 @@ for (const reverse of [false, true]) for (const order of ['step', 'call', 'legac
       await assert.rejects(refresh(order === 'call' ? bounds : next), /Conflicting native reported/);
       assert.equal([...reported.values()].filter(row => row.out === 2).length, 1);
       assert.equal(requests.filter(r => r.method === 'POST').length, order === 'legacy' ? 0 : 1);
+    });
+  }
+}
+
+for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
+  for (const outside of [false, true])
+  for (const later of [false, true]) for (const related of [false, true]) {
+    const label = 'outside=' + outside + ', reverse=' + reverse + ', stepFirst=' + stepFirst + ', later=' + later + ', related=' + related;
+    test('one plain file cannot hide a distant ledger entry from a daily selection, ' + label, async t => {
+      const last = calendarDayBounds({ date: '2026-11-09' });
+      const [stepDay, callDay] = later ? [last, bounds] : [bounds, last];
+      const stamp = day => new Date(Date.parse(day.start) + (day === last ? 1 : 23) * 3600000).toISOString();
+      const step = cumulative(snapshot(8, 2, 0), stamp(stepDay));
+      const zero = { ...record('zero', snapshot(0, 0, 0)),
+        timestamp: new Date(Date.parse(step.timestamp) + (later ? -2 : 2) * 3600000).toISOString() };
+      const call = { ...record('actual', snapshot(8, 2, 0)), timestamp: stamp(callDay) };
+      if (!related) call.payload.turn_id = 'independent';
+      const a = checkpointFixture(t, stepFirst ? [step] : later ? [zero, step] : [step, zero]);
+      const b = checkpointFixture(t, [call]);
+      if (stepFirst) {
+        // Select a daily view in the call file. The step file stays plain.
+        const edge = Date.parse(later ? bounds.end : last.start);
+        codexJournal(b.codexRoots[0].root, 'extra.jsonl', { thread: 'extra', events: [
+          cumulative(snapshot(3, 1, 0), new Date(edge - 1000).toISOString()),
+          { ...record('extra', snapshot(3, 1, 0)), timestamp: new Date(edge + 1000).toISOString() },
+        ] });
+      }
+      const { fetchImpl, requests, reported } = nativeService();
+      const prior = stepFirst ? a : b;
+      const first = await refreshNoriUsage({ config: prior, bounds: stepFirst ? stepDay : callDay, now, fetchImpl });
+      assert.equal(first.refresh.accepted, 1);
+      const period = { start: bounds.start, end: last.end };
+      if (outside) {
+        if (later === stepFirst) period.end = calendarDayBounds({ date: '2026-11-08' }).end;
+        else period.start = calendarDayBounds({ date: '2026-11-06' }).start;
+      }
+      const config = await readRoots(t, reverse ? [b, a] : [a, b], true, period);
+      if (outside) for (const file of config.imports) {
+        assert.ok(!readFileSync(file.path, 'utf8').includes(stepFirst ? step.timestamp : call.timestamp));
+      }
+      const second = refreshNoriUsage({ config, bounds: stepFirst ? callDay : stepDay, now, fetchImpl });
+      if (related) await assert.rejects(second, /refresh refused/);
+      else assert.equal((await second).refresh.accepted, stepFirst ? 2 : 1);
+      assert.equal([...reported.values()].filter(r => r.in === 8).length, related ? 1 : 2);
+      assert.equal(requests.filter(r => r.method === 'POST').length, related ? 1 : 2);
     });
   }
 }
