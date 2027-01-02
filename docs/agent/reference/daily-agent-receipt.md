@@ -230,6 +230,9 @@ When a turn contains checkpoints and a call, include the receipt dates
 that can see the call within the 25-hour window. Even if this file has
 only one date, another file may supply an increment on a neighboring
 date. A zero baseline contributes no charge or ledger key.
+The scan also selects days that can see a call or checkpoint just outside
+the export. The closest observation on either side determines which days
+are in reach. Its timestamp stays private.
 All selections use one scan. A failed scan or a missing primary counter
 prevents this fallback. At most 32 affected days can be projected per
 export. A daily selection keeps candidate rows until the reader compares

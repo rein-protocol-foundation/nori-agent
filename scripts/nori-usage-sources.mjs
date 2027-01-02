@@ -1057,6 +1057,13 @@ async function collectCodex(source, config, bounds, accept, { comparisons, prior
         } else if (ms >= bounds.start - 25 * 3600000 && ms < bounds.end + 25 * 3600000) {
           const selected = ms >= bounds.start && ms < bounds.end;
           if (selected) group.relevant = true;
+          else if (projection?.stepTimes) {
+            // Only the scan knows which receipt windows can see a private
+            // neighbor. The closest observation on each side covers every
+            // date reachable from that side, including for other roots.
+            if (ms < bounds.start) projection.before = Math.max(projection.before ?? ms, ms);
+            else projection.after = Math.min(projection.after ?? ms, ms);
+          }
           if (ms < bounds.end && item.usage && (item.usage.input_tokens || item.usage.output_tokens) &&
               item.recoveryAt != null && item.recoveryAt >= bounds.start - 25 * 3600000 && item.recoveryAt < bounds.start &&
               (group.recoveryAt == null || item.recoveryAt > group.recoveryAt ||
@@ -3538,7 +3545,7 @@ function receiptWindow(date) {
 
 // Select candidates without deciding whether distant identities conflict.
 // Only the importer sees the reset evidence from all protected files.
-function receiptSelections({ stepTimes, mixedCalls, interval }, endpoints, turnKeys, identities) {
+function receiptSelections({ stepTimes, mixedCalls, interval, before, after }, endpoints, turnKeys, identities) {
   const steps = new Map(), days = new Map();
   function selection(date) {
     if (days.has(date)) return;
@@ -3554,6 +3561,8 @@ function receiptSelections({ stepTimes, mixedCalls, interval }, endpoints, turnK
       selection(new Date(d).toISOString().slice(0, 10));
     }
   }
+  if (before != null) selectVisibleDays(before);
+  if (after != null) selectVisibleDays(after);
   for (const [step, turn] of endpoints) {
     const ms = stepTimes.get(step);
     if (!Number.isFinite(ms)) continue;

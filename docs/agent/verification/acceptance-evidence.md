@@ -8,11 +8,13 @@ checkpoint, a neighboring ten-token response hid the row. Nine tokens
 caused a false rejection. The [source tests](../../../tests/nori-usage-sources.test.mjs)
 check both midnight directions. A neighboring 9 or 10 preserves the 10,
 11 blocks the write, and either order of reporting the two dates leaves
-one simulated charge. Live acceptance remains pending.
+one simulated charge in these wide-export cases. Separate direct-read
+limitations remain in the [verification record](implementation-and-deployment.md).
+Live acceptance remains pending.
 
 基线 54 项合成对照中 4 项失败。修复后，洛杉矶午夜前后两个方向均通过。
-邻日调用为 9 或 10 时保留当日累计 10，11 时拒绝写入。两日任一顺序均只记一笔。
-尚未做真实环境验收。
+邻日调用为 9 或 10 时保留当日累计 10，11 时拒绝写入。宽导出对照按两种顺序均只记一笔。
+独立直读问题见[验证记录](implementation-and-deployment-zh.md)，尚未做真实环境验收。
 
 ## Native usage counters
 

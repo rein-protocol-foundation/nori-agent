@@ -69,20 +69,31 @@ before another file supplied the intervening reset. Four of 16 cases
 failed on `410420f0`. All passed after moving that decision to the reader.
 Both file orders and both date orders preserve the direct-read IDs only
 with a reset between charges. Earlier, later and absent resets produced
-zero simulated writes. The wider suite passed 3,740 with no failures. Two opt-in native
+zero simulated writes. The wider suite passed 3,740 with no failures.
+The thirteenth review found a false rejection when a call 24.5 hours
+beyond the receipt date fell just outside the enclosing export. On
+`c51f5549`, 60 of 90 cases failed. Using the nearest private observation
+on either side to select visible days fixed all 90 without exporting
+its timestamp. The dispatch comparison passed 54 of 54. The wider suite
+passed 3,830 with no failures. Two opt-in native
 checks and a Linux UID check skipped locally. Scaffold and whitespace
 checks passed. Coverage includes 23/25-hour days, both ledger orders,
 historical step IDs, missing versus zero input, and two roots exported
 together or separately. A whole-interval export keeps its original rows.
 
-Two independent synthetic controls still reproduce on direct reads.
+Three independent synthetic controls still reproduce on direct reads.
 For one thread, copy just the final checkpoint of (11,1) followed by
 (22,2) into another journal. The reader counts 48 tokens instead of 24.
 Separately, give one root a prior-day (11,1,0) step and today's independent
 (8,2,1) call in the same turn. Put the matching prior-day call in a second
 root. The first root rejects today's call before joining the second.
-Moving the prior-day call into the first root restores it. Both need
-separate follow-up. No deployment, backfill or live verification.
+Moving the prior-day call into the first root restores it. Finally, put a call at
+November 3, 23:30 PST and its matching step at November 5, 01:00 PST
+in separate roots. On `c40449b9`, reporting the step first and then
+reading the call directly counts 20 instead of 10. The step is exactly
+at the excluded end of the reverse 25-hour window. Two direct reads
+suffice to reproduce this. The protected wide reads now prevent the
+second charge. These direct-read cases need separate follow-up. No deployment, backfill or live verification.
 
 Refs #68 · SA-OBS-02 · 2027-01-01 PST · Codex · [Native usage counters](acceptance-evidence.md#native-usage-counters).
 Node 24.16.0 with existing local dependencies, Bash or zsh.

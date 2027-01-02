@@ -4041,3 +4041,55 @@ for (const reverse of [false, true]) for (const stepFirst of [false, true]) {
     });
   }
 }
+
+for (const before of [false, true]) for (const layout of ['same', 'split', 'reverse']) {
+  for (const size of [9, 10, 11]) for (const order of ['call', 'step', 'direct', 'daily', 'legacy']) {
+    const label = layout + ', before=' + before + ', size=' + size + ', order=' + order;
+    test('visible private neighbor outside a wide export still constrains the receipt, ' + label, async t => {
+      const edge = Date.parse(before ? bounds.start : bounds.end);
+      const at = hours => new Date(edge + (before ? -hours : hours) * 3600000).toISOString();
+      const usage = { ...legacyShape, input_tokens: 8, output_tokens: 2 };
+      // Keep the reverse direct and single-day controls inside both
+      // lookups. Wide imports also cover the asymmetric 25-hour edge.
+      const narrow = order === 'direct' || order === 'daily';
+      const step = cumulative(usage, at(narrow ? -0.5 : -1));
+      const call = { ...record('actual', snapshot(size - 2, 2, 0)), timestamp: at(24.5) };
+      const events = before ? [call, step] : [step, call];
+      const roots = (layout === 'same' ? [events] : layout === 'split' ? [[step], [call]] : [[call], [step]])
+        .map(list => checkpointFixture(t, list));
+      const neighbor = calendarDayBounds({ date: before ? '2026-11-03' : '2026-11-07' });
+      const period = before ? { start: calendarDayBounds({ date: '2026-11-04' }).start, end: bounds.end }
+        : { start: bounds.start, end: calendarDayBounds({ date: '2026-11-06' }).end };
+      const config = await readRoots(t, roots, true, period);
+      for (const file of config.imports) assert.ok(!readFileSync(file.path, 'utf8').includes(call.timestamp));
+      const { fetchImpl, reported, requests } = nativeService();
+      const options = { config, bounds, now, fetchImpl };
+      if (size > 10) {
+        await assert.rejects(refreshNoriUsage(options), /refresh refused/);
+        assert.equal(requests.filter(r => r.method === 'POST').length, 0);
+        return;
+      }
+      const span = before ? { start: neighbor.start, end: bounds.end } : { start: bounds.start, end: neighbor.end };
+      const chargeCall = async () => refreshNoriUsage({ bounds: neighbor, now, fetchImpl,
+        config: await readRoots(t, roots, order !== 'direct', narrow ? neighbor : span) });
+      if (order === 'legacy') {
+        const key = ['codex', 'owned-thread', 'turn-1', step.timestamp, usage];
+        const rid = 'nori-usage:' + createHash('sha256').update(JSON.stringify(key)).digest('hex');
+        reported.set(rid, { rid, t: step.timestamp, source: 'reported', provider: 'pilot-openai', model: 'gpt-5.4-mini',
+          in: 8, out: 2, cache_read: 0, cache_write: 0, reasoning: 0, priced: false, cost: 0, status: 200 });
+        assert.equal((await refreshNoriUsage(options)).refresh.skipped, 1);
+      } else if (order === 'call') {
+        // The call was charged before the cumulative file arrived.
+        const prior = await refreshNoriUsage({ config: checkpointFixture(t, [call]), bounds: neighbor, now, fetchImpl });
+        assert.equal(prior.refresh.accepted, 1);
+        await assert.rejects(refreshNoriUsage(options), /Conflicting native reported/);
+      } else {
+        const result = await refreshNoriUsage(options);
+        assert.deepEqual(result.rows.map(r => [r.in, r.out]), [[8, 2]]);
+        await assert.rejects(chargeCall(), /refresh refused|Conflicting native reported/);
+      }
+      assert.equal(reported.size, 1);
+      assert.equal(requests.filter(r => r.method === 'POST').length, 1);
+    });
+  }
+}
